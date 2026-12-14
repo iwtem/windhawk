@@ -1,5 +1,7 @@
 # Windhawk
 
+本分支收录了 [中国节假日与调休插件的源码和使用说明](mods/README.md)。
+
 **The customization marketplace for Windows and programs.** Customize the Windows taskbar, Start menu, File Explorer and more with community-made mods, or create your own in C++.
 
 [![Latest release](https://img.shields.io/github/v/release/ramensoftware/windhawk)](https://github.com/ramensoftware/windhawk/releases/latest)
