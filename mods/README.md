@@ -1,24 +1,26 @@
-# Windows 11 中国节假日与调休
+# 中国放假与补班（离线）
 
-本仓库在 Windhawk 主程序旁保留了 [农历与节假日日历插件源码](chinese-holiday-calendar.wh.cpp)。插件在任务栏日历的日期下方显示节日名称和补班提示。克隆仓库或构建原版主程序不会自动安装、启用插件或订阅日历。
+这个分支保留 Windhawk 主程序源码，只收录一个[离线日历插件](china-holidays-offline.wh.cpp)。它把放假日标为蓝色节日名，补班日标为红色「补班」。没有列入年度表的日期继续显示 Windows 原有的农历或节气。插件不下载数据，也不读取私人日历。
 
-## 在任务栏日历中显示调休
+## 使用前
 
-1. 在 Windows 11 中打开「设置 → 时间和语言 → 日期和时间」，将「在任务栏中显示其他日历」设为「简体中文（农历）」。
-2. 在 Windhawk 中选择一种方式启用插件，避免同时运行两个副本。
-   - **使用本仓库版本**。在 Windhawk 的插件编辑器中新建本地插件，用 [完整源码](chinese-holiday-calendar.wh.cpp) 替换模板，保存、编译并启用。
-   - **使用社区发布版**。在 Windhawk 中搜索 [Lunar & Holiday Calendar](https://windhawk.net/mods/chinese-holiday-calendar)，核对作者为 `dcsmf` 后安装。社区版本可能与仓库内的版本不同。
-3. 在插件设置的「数据来源」中填写带有 `（休）` 和 `（班）` 标记的 ICS 订阅地址，保存设置。默认地址为空，填写后默认每 24 小时刷新一次。插件作者给出的第三方订阅示例为 `https://holiday.ailcc.com/api/holiday/ics`。使用前请确认你信任该服务，放假安排以国务院办公厅通知为准。
-4. 点击任务栏时钟，翻到订阅覆盖的节假日月份。按默认规则，放假日显示蓝色节日名，调休上班日显示红色「补班」。如没有标记，请检查农历行是否开启、订阅是否可访问、对应年份是否已有数据。
+1. 在 Windows 11 x64 的「设置 → 时间和语言 → 日期和时间 → 在任务栏中显示其他日历」中选择「简体中文（农历）」。
+2. 使用已配置开发工具的 Windhawk，在本地插件编辑器中新建插件，粘贴 [china-holidays-offline.wh.cpp](china-holidays-offline.wh.cpp) 的完整内容，保存并编译。若已启用社区原版，先停用原版以避免两个插件同时改写文字。
+3. 启用本地插件后点击任务栏时钟。可用 2027 年 1 月 31 日、2 月 5 日、2 月 14 日分别检查「补班」「春节」「补班」。切换月份后，再检查普通日期和停用插件后的系统显示。
 
-## 源码与更新
+构建主程序不会自动装入这个插件。插件有独立 ID `china-holidays-offline`。打包时只选择这个文件，主程序的联网行为见[安全审查记录](REVIEW.md)。
 
-| 项目 | 记录 |
-| --- | --- |
-| 上游插件 | [ramensoftware/windhawk-mods 中的原始文件](https://github.com/ramensoftware/windhawk-mods/blob/e7a09ebf5fe30a8385441d1fa34ea4ccc77983da/mods/chinese-holiday-calendar.wh.cpp) |
-| 作者与版本 | [dcsmf](https://github.com/dcsmf) · 1.0 |
-| 插件 ID | `chinese-holiday-calendar` |
-| 许可证 | [GPL-3.0-only](../LICENSE)，保留文件头及源码中的署名 |
-| Git 文件对象 ID | `a7ff61a54a368aff16b5be33524249b462ad9209` |
+## 年度数据
 
-主程序可从 [ramensoftware/windhawk](https://github.com/ramensoftware/windhawk) 同步。插件是单独保存的源码副本。更新时对照[上游最新版](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/chinese-holiday-calendar.wh.cpp)检查差异，更新文件和上表中的版本、提交链接及文件对象 ID。可在仓库根目录运行 `git rev-parse HEAD:mods/chinese-holiday-calendar.wh.cpp` 核对已提交的文件对象 ID。
+| 依据 | 放假天数（含连休） | 补班天数 |
+| --- | ---: | ---: |
+| [2026 年，国办发明电〔2025〕7号](https://www.beijing.gov.cn/cs/gncs/zcwj/202603/t20260327_4568275.html) | 33 | 6 |
+| [2027 年，国办发明电〔2026〕10号](https://www.dxh.gov.cn/ZWGK/zc_zwgk/ZFWJ/TZGG/202611/t20261106_2875104.shtml) | 29 | 5 |
+
+后续年份按国务院办公厅当年的通知手动维护。先在插件开头的 `kSchedule` 数组按日期顺序追加区间，每行的开始和结束日期都计入，跨月拆行。补班日单独写一行，起止日期相同，名称固定为「补班」。再把通知里的假期起日、天数和补班日填入 [check_calendar.py](check_calendar.py) 的 `BULLETINS`，补充本表来源并更新插件版本。
+
+在仓库根目录运行 `python -B mods/check_calendar.py -v`。通过后重新编译并启用更新后的本地插件。校验只需 Python 3.9 或更高版本，运行插件本身不依赖 Python。
+
+## 来源和许可
+
+基于 dcsmf 的 [Lunar & Holiday Calendar 1.0](https://github.com/ramensoftware/windhawk-mods/blob/e7a09ebf5fe30a8385441d1fa34ea4ccc77983da/mods/chinese-holiday-calendar.wh.cpp) 修改，保留原作者和复用代码署名，按 [GPL-3.0-only](../LICENSE) 发布。原版在本仓库提交 `65da2f3` 中保留。
