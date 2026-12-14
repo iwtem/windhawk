@@ -1,6 +1,8 @@
 # Windhawk
 
-本分支为[离线日历版](mods/OFFLINE.md)，仅支持[中国放假与补班](mods/README.md)。下方为上游项目介绍，官方安装包不包含本分支的修改。
+本分支为 Windows 11 x64 [中国调休日历托盘版](offline/README.md)。完整解压本地构建的 ChinaCalendar.zip，双击 ChinaCalendar.exe 即可在后台运行。通过托盘菜单启停日历标记、设置登录时启动或退出。详见[使用说明](offline/使用说明.txt)和[年度数据](mods/README.md)。
+
+下方为上游项目介绍，官方安装包不包含本分支的修改。
 
 **The customization marketplace for Windows and programs.** Customize the Windows taskbar, Start menu, File Explorer and more with community-made mods, or create your own in C++.
 

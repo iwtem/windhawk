@@ -18,6 +18,21 @@ def read(path):
 
 
 class OfflineTests(unittest.TestCase):
+    def test_tray_package(self):
+        offline = ROOT / 'offline'
+        stage = read(offline / 'stage.ps1')
+        native = read(offline / 'native.ps1')
+        hosts = '|'.join(re.findall(r'^// @include\s+(\S+)', read(CALENDAR), re.M))
+        self.assertIn(f"$hosts='{hosts}'", stage)
+        self.assertIn('Exclude=*\nInclude=$hosts', stage)
+        self.assertIn(r'Data\Engine\settings.ini', stage)
+        self.assertIn('ChinaCalendar.exe', stage)
+        self.assertIn('calendar-tray.cpp', native)
+        self.assertNotRegex(native + stage, r'(?i)windhawk(?:-ui)?\.exe|app\.vcxproj|service\.cpp')
+        for name in ('calendar-tray.cpp', 'calendar.h'):
+            self.assertNotRegex(read(offline / name),
+                                r'(?i)WinHttp|InternetOpen|URLDownload|WSAStartup|ShellExecute|CreateProcess')
+
     def test_project_files(self):
         for project in ('app.vcxproj', 'app.vcxproj.filters'):
             path = APP / 'app' / project

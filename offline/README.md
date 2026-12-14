@@ -1,24 +1,27 @@
-# Windows 11 x64 离线日历构建
+# 中国调休日历 · Windows 11 x64 托盘版
 
-在本机用 PowerShell 7 运行以下命令。仅需 F 盘源码及同级的 Windhawk-OfflineBuild 工具目录，路径可用 -Kit 参数指定。
+完整解压 ChinaCalendar.zip，运行 **ChinaCalendar.exe**。点击托盘图标可启停日历标记、选择登录时启动或退出。首次使用请按[使用说明](使用说明.txt)打开系统农历，退出其他 Windhawk 实例。
 
-```powershell
-Set-Location F:\Project\Personal\Windhawk
-pwsh.exe -NoProfile -File .\offline\rebuild.ps1
-```
+## 构建
 
-脚本复制当前工作区的 app、engine、shared 和 mods 源码，在工具目录下新建 builds\时间戳，依次编译主程序、32 位和 64 位引擎、64 位日历插件及原生查看窗口，检查导入表并生成 Windhawk-Calendar.zip。每次构建独立保存，不覆盖此前的包。脚本不安装程序、不启动引擎、不修改全局 PATH。
-
-## 依赖
-
-本机独立工具目录含 MSVC 14.44.35207、ATL、Windows SDK 10.0.26100.0、WTL 10.1.0 和原作者 windhawk-mods 仓库 .vscode/windhawk_headers_1.7.3 下的三个头文件。工具目录仅在本机使用，不打入便携包。打包版没有 Rust、Node、WebView2、在线编辑器或插件市场依赖。仓库其余目录保留完整源码，不要改用上游安装包替换构建结果。
-
-原生窗口与日历插件共用 mods/china-holidays-offline.wh.cpp 中的 kSchedule。表中加入新年份后重新编译。窗口目前按每年最多 13 行排版，若新增年份的条目多于 13 行，请同步调整 calendar-window.cpp。mods/check_calendar.py 的核验日期需随年度通知更新。
-
-## 检查
+在仓库根目录用 PowerShell 7 执行以下命令。
 
 ```powershell
 python -B -m unittest discover -s mods -p "check_*.py" -v
+pwsh.exe -NoProfile -File .\offline\rebuild.ps1
 ```
 
-完整解压产物后，windhawk.exe -run-ui 仅打开本机查看窗口，windhawk.exe -check-for-updates 应直接返回。无参数启动 windhawk.exe 会启动后台引擎并影响系统进程。在隔离的 Windows 11 环境中测试真实日历，分别在禁网和允许网络并记录出站请求的条件下检查启动、切月、休眠恢复和退出。查看窗口只反映静态配置。只读导入表检查、网络连接采样均无法排除瞬时请求或系统组件代发请求。
+默认工具目录为仓库同级的 Windhawk-OfflineBuild，也可用 `-Kit` 指定。需要 MSVC 14.44.35207、ATL、Windows SDK 10.0.26100.0、WTL 10.1.0 和上游 windhawk-mods 仓库 .vscode/windhawk_headers_1.7.3 下的三个头文件。脚本在工具目录的 `builds\时间戳` 中独立构建并生成 ChinaCalendar.zip，不安装程序或修改系统启动项。
+
+## 组成
+
+- [calendar-tray.cpp](calendar-tray.cpp) 提供隐藏消息窗口和托盘菜单。复用 Windhawk 的单实例互斥量，资源管理器重启时重新注册图标。登录启动默认关闭，仅在用户选择时写入当前用户 Run 键的 ChinaCalendar 值。
+- [calendar.h](calendar.h) 复用 EngineControl 和 StorageManager。标记开关保存在 `Data\Engine\Mods\china-holidays-offline.ini` 的 Disabled 字段。停用后保留现有引擎会话，让它响应配置变化并卸载日历插件，同时停止轮询新进程。以停用状态启动时不会加载引擎。退出托盘程序会结束会话。
+- [stage.ps1](stage.ps1) 打包 x64 引擎和[日历插件](../mods/china-holidays-offline.wh.cpp)。引擎的 `Data\Engine\settings.ini` 默认排除所有进程，只放行 ShellExperienceHost.exe 和 ShellHost.exe。配置缺失时托盘程序拒绝启动。
+- 便携包不编译完整 Windhawk 主程序、查看窗口、服务或管理界面，运行时无需 Rust、Node、Python 或 WebView2。年度数据的维护步骤见[插件说明](../mods/README.md)。
+
+## 验证范围
+
+构建脚本在独立副本中运行[控制器测试](calendar-test.cpp)。测试使用模拟引擎和临时 INI，检查启停、重启、退出、登录启动项的写入与移除、异常配置处理。随后核对发布文件数量和导入表，生成 SHA256.txt。测试程序不会打包。
+
+真实日历需在隔离的 Windows 11 x64 环境验收。确认启动无主窗口、重复运行只有一个实例、托盘切换后休班角标出现和恢复、跨月显示、休眠恢复、资源管理器重启和退出。另测登录启动的勾选及取消。若需验证网络行为，分别在断网及记录出站请求的联网环境中测试。导入表和源码检查无法证明运行时没有任何网络请求。
