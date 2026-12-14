@@ -4,7 +4,7 @@
 // @name:zh-CN      中国放假与补班（离线）
 // @description     Show Chinese holidays and adjusted workdays in the Windows 11 calendar using a built-in schedule.
 // @description:zh-CN 在 Windows 11 任务栏日历中标记中国放假日和补班日，数据内置，插件不联网。
-// @version         1.0.0
+// @version         1.1.2
 // @author          dcsmf (original), iwtem (offline adaptation)
 // @github          https://github.com/iwtem
 // @include         ShellExperienceHost.exe
@@ -17,7 +17,7 @@
 // ==WindhawkModReadme==
 /*
 请在 Windows 设置的「时间和语言 → 日期和时间 → 在任务栏中显示其他日历」
-中选择「简体中文（农历）」。放假日显示蓝色节日名，补班日显示红色「补班」。
+中选择「简体中文（农历）」。放假日显示粉色圆角方块和「休」角标，补班日显示灰蓝色「班」角标，保留系统农历。
 仅标注下方年度表中的日期。更新年度表后需重新编译。请勿同时启用原版插件。
 */
 // ==/WindhawkModReadme==
@@ -98,6 +98,10 @@ namespace wux = winrt::Windows::UI::Xaml;
 
 ////////////////////////////////////////////////////////////////////////////////
 
+#include <algorithm>
+#include <string_view>
+#include <winrt/Windows.UI.Composition.h>
+#include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <chrono>
 #include <cstdlib>
 #include <cwctype>
@@ -202,7 +206,7 @@ int32_t MakeDateKey(int year, int month, int day) {
 
 void SweepDayItems();
 void StartSweepTimer();
-bool CalendarIsShownNow();
+
 std::atomic<bool> g_shuttingDown{false};
 ////////////////////////////////////////////////////////////////////////////////
 // Calendar UI
@@ -287,9 +291,7 @@ int32_t DateKeyFromDateTime(wf::DateTime const& dateTime) {
     return MakeDateKey(date.wYear, date.wMonth, date.wDay);
 }
 
-// The name the Windows 11 calendar gives the text block which holds the lunar date,
-// solar term or festival name. This is the only block the mod writes into: a build
-// which does not have it is left alone instead of guessed at.
+// The native lunar line is never replaced.
 constexpr PCWSTR kLunarTextBlockName = L"LunarTextBlock";
 
 struct FoundElement {
@@ -369,104 +371,243 @@ bool IsElementVisible(wux::DependencyObject const& element) {
     }
 }
 
-// Whether the shell has filled the day cell in at all. A day item which was just
-// created has no content yet, and there is nothing to report about it.
-bool DayItemHasContent(wuxc::CalendarViewDayItem const& item) {
+// The color layer belongs to a specific TextBlock, not to a date. The shell
+// can recycle a day item or replace its template while a month is scrolling.
+struct TextTint {
+    winrt::weak_ref<wuxc::TextBlock> target{nullptr};
+    wuxm::Brush oldLocal{nullptr};
+    wuxm::Brush applied{nullptr};
+
+    void Reset() noexcept {
+        try {
+            auto text = target.get();
+            if (text && applied && text.Foreground() == applied) {
+                if (oldLocal) text.Foreground(oldLocal);
+                else text.ClearValue(wuxc::TextBlock::ForegroundProperty());
+            }
+        } catch (...) {}
+        target = nullptr;
+        oldLocal = nullptr;
+        applied = nullptr;
+    }
+
+    bool Set(wuxc::TextBlock const& text, winrt::Windows::UI::Color color) {
+        if (text && target.get() == text && applied && text.Foreground() == applied) {
+            return false;
+        }
+        Reset();
+        if (!text) return false;
+        auto prop = wuxc::TextBlock::ForegroundProperty();
+        // Do not detach a binding or replace a resource expression.
+        if (text.GetBindingExpression(prop)) return false;
+        auto local = text.ReadLocalValue(prop);
+        oldLocal = local.try_as<wuxm::Brush>();
+        if (local && local != wux::DependencyProperty::UnsetValue() && !oldLocal)
+            return false;
+        target = winrt::make_weak(text);
+        applied = wuxm::SolidColorBrush(color);
+        text.Foreground(applied);
+        return true;
+    }
+};
+
+namespace comp = winrt::Windows::UI::Composition;
+using Preview = wux::Hosting::ElementCompositionPreview;
+using Color = winrt::Windows::UI::Color;
+
+enum class Mark { None, Rest, Work };
+constexpr Mark MarkForDay(int key) {
+    std::wstring_view value = HolidayLabel(key);
+    return value.empty() ? Mark::None : value == L"补班" ? Mark::Work : Mark::Rest;
+}
+
+// Match the calendar's own day-item clip and the inset holiday fill.
+// A 40 DIP cell gets a 7 DIP outer radius and a 6 DIP inner radius.
+constexpr double kTileCorner = 7.0;
+constexpr wux::CornerRadius kTileCorners{kTileCorner,kTileCorner,kTileCorner,kTileCorner};
+constexpr float kTileInset = 1.f;
+constexpr float kTileFillRadius = static_cast<float>(kTileCorner) - kTileInset;
+
+// Preserve the original local value (or absence of one). Never replace
+// an active binding, or undo a later change made by the shell.
+struct TileCorners {
+    wf::IInspectable previous{nullptr};
+    bool applied = false;
+
+    void Set(wux::FrameworkElement const& owner, wux::DependencyProperty const& prop,
+             wux::CornerRadius current) {
+        if (current == kTileCorners) return;
+        if (owner.GetBindingExpression(prop)) return;
+        auto local=owner.ReadLocalValue(prop);
+        if (local && local!=wux::DependencyProperty::UnsetValue() &&
+            !local.try_as<wf::IReference<wux::CornerRadius>>()) return;
+        previous = local;
+        owner.SetValue(prop,winrt::box_value(kTileCorners));
+        applied = true;
+    }
+
+    void Restore(wux::FrameworkElement const& owner, wux::DependencyProperty const& prop,
+                 wux::CornerRadius current) noexcept {
+        if (!applied) return;
+        try {
+            if (current == kTileCorners && !owner.GetBindingExpression(prop)) {
+                if (previous && previous != wux::DependencyProperty::UnsetValue())
+                    owner.SetValue(prop,previous);
+                else
+                    owner.ClearValue(prop);
+            }
+        } catch (...) {}
+        previous = nullptr;
+        applied = false;
+    }
+};
+
+struct CalendarCorners {
+    winrt::weak_ref<wuxc::CalendarView> view{nullptr};
+    TileCorners corners;
+};
+thread_local std::vector<CalendarCorners> t_calendarCorners;
+
+void StyleCalendar(wuxc::CalendarView const& view) noexcept {
     try {
-        return wuxm::VisualTreeHelper::GetChildrenCount(item) > 0;
-    } catch (...) {
-    }
-    return false;
+        for (auto it=t_calendarCorners.begin();it!=t_calendarCorners.end();) {
+            auto old=it->view.get();
+            if (!old) { it=t_calendarCorners.erase(it); continue; }
+            if (old==view) {
+                it->corners.Set(view,wuxc::CalendarView::CalendarItemCornerRadiusProperty(),
+                                view.CalendarItemCornerRadius());
+                return;
+            }
+            ++it;
+        }
+        t_calendarCorners.push_back({winrt::make_weak(view),{}});
+        t_calendarCorners.back().corners.Set(view,wuxc::CalendarView::CalendarItemCornerRadiusProperty(),
+                                             view.CalendarItemCornerRadius());
+    } catch (...) {}
 }
 
-// Finds the text block which holds the shell's lunar/solar-term text. Only a
-// non-empty block Windows names "LunarTextBlock" is accepted; a text block picked
-// by its font size or contents would be a guess, and an empty template is not a
-// line the calendar is showing.
-//
-// This is done again on every pass rather than remembered: the shell takes the
-// text blocks out of a day item and puts new ones in when it reuses the item for
-// another month, and a text block which is no longer in the calendar takes an
-// update to nowhere. A day cell has three or four children, so walking it is
-// cheap.
-wuxc::TextBlock FindLabelTextBlock(wuxc::CalendarViewDayItem const& item,
-                                   void* preferredId) {
-    std::vector<FoundElement> descendants;
-    CollectDescendants(item, descendants);
-
-    wuxc::TextBlock named = nullptr;
-    for (const auto& found : descendants) {
-        auto textBlock = found.element.try_as<wuxc::TextBlock>();
-        if (!textBlock || ElementName(textBlock) != kLunarTextBlockName) {
-            continue;
-        }
-        // A named block which has no text is not a usable second line yet: the
-        // shell may not have filled the cell in, or this build may keep an empty
-        // template here. Writing a holiday name into it would put text into a
-        // line the calendar is not showing.
-        if (ElementText(textBlock).empty()) {
-            continue;
-        }
-        if (!IsElementVisible(textBlock)) {
-            continue;
-        }
-        // The block the mod wrote to before wins while it is still there, so that
-        // what was written there is not written a second time.
-        if (preferredId && winrt::get_abi(textBlock) == preferredId) {
-            return textBlock;
-        }
-        if (!named) {
-            named = textBlock;
-        }
+void RestoreCalendarCorners() noexcept {
+    for (auto& entry:t_calendarCorners) {
+        try {
+            if (auto view=entry.view.get())
+                entry.corners.Restore(view,wuxc::CalendarView::CalendarItemCornerRadiusProperty(),
+                                      view.CalendarItemCornerRadius());
+        } catch (...) {}
     }
-    return named;
+    decltype(t_calendarCorners){}.swap(t_calendarCorners);
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// The state of the day cells
 
-// The state of one day cell. The shell recycles day items and replaces the text
-// blocks inside them, so the state is kept here and looked up by the day item's
-// identity instead of by remembering the elements themselves.
+
+struct BadgeLayout {
+    float left, top, size;
+};
+
+constexpr BadgeLayout LayoutBadge(float width, float height) {
+    const float size = std::min(16.f, std::min(width*.27f, height*.285f));
+    // Keep the entire badge inside the rounded tile, including its fill.
+    constexpr float inset = 3.25f;
+    return {width-inset-size, inset, size};
+}
+
+// Reserve space between the native numeral and the badge. On narrow
+// templates with unusually large type, fit the numeral into the free width.
+constexpr float NumberScale(float width, float height, float fontSize, int digits) {
+    const float space = LayoutBadge(width,height).left - 1.15f - width*.10f;
+    const float advance = std::max(1.f, fontSize * .58f * digits);
+    return std::clamp(space / advance, .75f, 1.f);
+}
+
+constexpr float NumberIndent(float width, float height, float fontSize, int digits) {
+    const float half = fontSize * .29f * digits * NumberScale(width,height,fontSize,digits);
+    const float needed = width*.5f + half + 1.15f - LayoutBadge(width,height).left;
+    const float room = std::max(0.f, width*.5f - half - width*.10f);
+    return std::clamp(needed, 0.f, std::min(room, width*.18f));
+}
+
+// A distinct transform lets us remove only our own offset on recycling,
+// without comparing floating-point values read back from the compositor.
+struct NumberPlacement {
+    winrt::weak_ref<wuxc::TextBlock> target{nullptr};
+    wuxm::CompositeTransform applied{nullptr};
+    float shift = 0;
+    float scale = 1;
+
+    void Reset() noexcept {
+        try {
+            if (auto block = target.get(); block && applied && block.RenderTransform() == applied)
+                block.ClearValue(wux::UIElement::RenderTransformProperty());
+        } catch (...) {}
+        target = nullptr;
+        applied = nullptr;
+        shift = 0;
+        scale = 1;
+    }
+
+    void Place(wuxc::TextBlock const& block, float width, float height, int digits) {
+        if (!block) { Reset(); return; }
+        const float font = static_cast<float>(block.FontSize());
+        const float indent = NumberIndent(width,height,font,digits);
+        const float fit = NumberScale(width,height,font,digits);
+        if (applied && target.get()==block && block.RenderTransform()==applied &&
+            shift==indent && scale==fit) return;
+        Reset();
+        if (indent<=0 && fit==1) return;
+        auto prop = wux::UIElement::RenderTransformProperty();
+        auto local = block.ReadLocalValue(prop);
+        if ((local && local != wux::DependencyProperty::UnsetValue()) ||
+            block.GetBindingExpression(prop)) return;
+        wuxm::CompositeTransform offset;
+        if (fit<1) {
+            auto origin = block.RenderTransformOrigin();
+            offset.CenterX((.5-origin.X)*block.ActualWidth());
+            offset.CenterY((.5-origin.Y)*block.ActualHeight());
+            offset.ScaleX(fit);
+            offset.ScaleY(fit);
+        }
+        offset.TranslateX(-indent);
+        target = winrt::make_weak(block);
+        applied = offset;
+        shift = indent;
+        scale = fit;
+        block.RenderTransform(offset);
+    }
+};
+
+
+
 struct DayCell {
     winrt::weak_ref<wuxc::CalendarViewDayItem> item{nullptr};
-    // The text block the mod writes to, and the callback which notices the shell
-    // writing its own lunar text over the mod's holiday name.
-    winrt::weak_ref<wuxc::TextBlock> label{nullptr};
-    void* labelId = nullptr;
-    int64_t labelChangedToken = 0;
-    // The date this state was computed for. A day item which now shows another
-    // date was filled in by the shell again, so the per-date state is refreshed.
-    int32_t key = 0;
-    // The binding the shell's template had on Text before the mod replaced it with a
-    // local value. Re-applying it lets the shell's own data source - ShortTitle or
-    // LunarTitle - supply the text again instead of the mod writing it back.
-    wuxd::BindingBase savedTextBinding{nullptr};
-    bool hasSavedTextBinding = false;
-    // The brush the label carried before the mod wrote its own colour, when it
-    // carried one of its own, and whether it did at all. Held by a strong
-    // reference: the shell drops its own reference to a brush once it is applied,
-    // and a brush which is gone can't be put back.
-    wuxm::Brush savedForeground{nullptr};
-    bool hasSavedForeground = false;
-    bool savedForegroundWasLocal = false;
-    // The brush the mod itself wrote, if it wrote one. The colour on the label is
-    // compared with this one to tell the mod's own colour from the colour of the
-    // shell - two brushes which hold the same colour are still two brushes. The
-    // reference stays alive, so the object it names can't be reused by another
-    // brush and make a later comparison wrong.
-    wuxm::Brush ownBrush{nullptr};
-    // The text the mod wants the cell to show, if any: the mod's own text is told
-    // from the shell's by this, both when the cell is recycled and when the shell
-    // writes over it.
-    std::wstring appliedText;
-    // Whether the mod's colour is on the label right now. This belongs to the
-    // label element rather than to the date: an element the shell reuses for
-    // another month still carries the mod's brush.
-    bool hadColor = false;
     int64_t dateChangedToken = 0;
     bool busy = false;
+    int key = 0;
+    bool dark = false, contrast = false;
+    float width = 0, height = 0;
+    comp::ShapeVisual overlay{nullptr};
+    TextTint number, festival;
+    NumberPlacement placement;
+    TileCorners corners;
+
+    void Clear() noexcept {
+        try {
+            if (auto day=item.get())
+                corners.Restore(day,wuxc::Control::CornerRadiusProperty(),day.CornerRadius());
+        } catch (...) {}
+        placement.Reset();
+        number.Reset();
+        festival.Reset();
+        try {
+            if (auto day = item.get(); day && overlay &&
+                Preview::GetElementChildVisual(day) == overlay) {
+                Preview::SetElementChildVisual(day, nullptr);
+            }
+        } catch (...) {}
+        overlay = nullptr;
+        key = 0;
+    }
 };
+
+
 
 // A day item of this thread, with the identity it is tracked by. The walk comes across
 // the same day item on every pass - a month change puts the same ones back into the
@@ -491,44 +632,10 @@ constexpr size_t kMaxTrackedDayItems = 512;
 // worked on must not move it.
 thread_local std::unordered_map<void*, std::unique_ptr<DayCell>> t_cells;
 thread_local std::vector<TrackedDayItem> t_dayItems;
-// The day item which owns a text block, so that a text change can be traced back
-// to the cell it belongs to. The parent chain is not usable for this: the text
-// block of a day cell reports no parent at all.
-thread_local std::unordered_map<void*, winrt::weak_ref<wuxc::CalendarViewDayItem>>
-    t_labelOwners;
-// A day cell the mod could not find the named second-line block in is worth reporting
-// once per thread.
-thread_local bool t_loggedMissingTextBlock = false;
-// Whether the shell's lunar line turned out to be a binding, reported once.
-thread_local bool t_loggedTextBinding = false;
-thread_local bool t_loggedRestoreBinding = false;
-thread_local bool t_loggedNoTextBinding = false;
-
-void LogMissingSecondLine() {
-    if (!t_loggedMissingTextBlock) {
-        t_loggedMissingTextBlock = true;
-        Wh_Log(L"No lunar label. Check the additional calendar setting.");
-    }
-}
-
 // Hitting the limit of tracked day items says that the shell is holding on to
 // day items which the calendar no longer shows, which is worth reporting once.
 thread_local bool t_loggedTrackLimit = false;
-// Set by whatever a pass over a cell actually writes - the text, the colour, or the
-// colour being taken back. SweepDayItems() uses it to tell "the shell is still rewriting
-// the cells" from "nothing has happened for a while", which is what stops the timer again.
 thread_local bool t_applyWrote = false;
-// Set while a sweep sees a second-line text which is not the text the mod wrote
-// for that cell - that is, a text the shell still owns. If a sweep finds cells
-// without a holiday rule but no such text, the system's second line is gone and
-// the mod's holiday names have to be taken off.
-thread_local bool t_seenNativeSecondLine = false;
-thread_local bool t_seenCellWithoutInfo = false;
-// Whether the window which hosts the calendar of this thread is on screen. A closed
-// flyout keeps its day cells alive and lets the shell empty their lunar text, which
-// looks exactly like a calendar whose additional calendar was switched off. Only the
-// window itself tells the two apart, and only a shown calendar may be read as "the
-// second line is gone".
 thread_local bool t_calendarShown = true;
 
 void ApplyToDayItem(wuxc::CalendarViewDayItem const& item);
@@ -583,460 +690,165 @@ void TrackDayItem(wuxc::CalendarViewDayItem const& item) {
     t_dayItems.push_back({id, winrt::make_weak(item)});
 }
 
-// Whether two brushes are the same object. This is what tells the mod's own colour
-// apart from the colour of the shell: two brushes which hold the same colour are
-// still two different brushes, and only the object shows which one it is.
-bool SameBrush(wuxm::Brush const& left, wuxm::Brush const& right) {
-    return left && right && winrt::get_abi(left) == winrt::get_abi(right);
-}
-
-// Whether the colour the label carries right now is the one the mod itself wrote.
-// The effective value is compared rather than the local one: a local value which is
-// not a brush (a binding, for example) resolves to the brush below and is never the
-// mod's own, which is the answer this is used for.
-bool IsOwnBrush(wuxc::TextBlock const& textBlock, wuxm::Brush const& ownBrush) {
-    if (!ownBrush) {
-        return false;
+// Draw over a day in device-independent pixels. Composition children do not
+// participate in layout or input. This also works with no Grid in the template.
+comp::ShapeVisual MakeOverlay(comp::Compositor const& c, Mark mark, float width,
+                              float height, bool dark, bool highContrast) {
+    const bool rest = mark == Mark::Rest;
+    auto layer = c.CreateShapeVisual();
+    layer.Size({width, height});
+    auto rounded = [&](float x, float y, float w, float h, float r, Color color) {
+        auto rect = c.CreateRoundedRectangleGeometry();
+        rect.Offset({x,y});
+        rect.Size({w,h});
+        rect.CornerRadius({r,r});
+        auto shape = c.CreateSpriteShape(rect);
+        shape.FillBrush(c.CreateColorBrush(color));
+        layer.Shapes().Append(shape);
+    };
+    // A translucent tint leaves the native selection, focus and today visible.
+    if (rest && !highContrast) {
+        rounded(kTileInset, kTileInset, width-2*kTileInset, height-2*kTileInset, kTileFillRadius,
+                dark ? Color{43,255,96,123} : Color{29,255,96,123});
     }
-    try {
-        return SameBrush(textBlock.Foreground(), ownBrush);
-    } catch (...) {
-        return false;
-    }
-}
+    auto systemColor = [](int index) {
+        auto v = GetSysColor(index);
+        return Color{255,GetRValue(v),GetGValue(v),GetBValue(v)};
+    };
+    const Color ink = highContrast ? systemColor(COLOR_WINDOWTEXT)
+        : rest ? (dark ? Color{255,255,171,182} : Color{255,201,35,69})
+               : (dark ? Color{255,210,223,242} : Color{255,56,77,106});
+    const Color fill = highContrast ? systemColor(COLOR_WINDOW)
+        : rest ? (dark ? Color{255,103,43,59} : Color{255,255,211,219})
+               : (dark ? Color{255,57,69,86} : Color{255,225,231,240});
+    const auto [left, top, size] = LayoutBadge(width,height);
+    rounded(left,top,size,size,size*.22f,fill);
 
-// The foreground is written only when it differs: a write which changes nothing
-// still costs a layout pass, and it would count as a write for the sweep which is
-// watching the shell rewrite the cells (see kSweepQuietTicksToStop).
-// A new SolidColorBrush is created instead of the shell's brush being modified: the
-// shell may share one brush between several elements of a template, and changing it
-// would change them as well. The shell's own brush is kept as it is and put back on
-// the day the mod stops marking the cell.
-//
-// The brush which is on the label afterwards is returned, so that the caller can
-// tell the mod's own colour from the shell's later. A brush which was already
-// there counts as the mod's own only when it is the very brush written before
-// (previousOwn): claiming a brush of the shell's which happens to hold the same
-// colour would clear the shell's own value on the day the mod stops marking.
-wuxm::Brush SetForegroundIfDifferent(wuxc::TextBlock const& textBlock,
-                                     winrt::Windows::UI::Color const& color,
-                                     wuxm::Brush const& previousOwn) {
-    try {
-        if (auto current = textBlock.Foreground().try_as<wuxm::SolidColorBrush>()) {
-            if (current.Color() == color) {
-                return SameBrush(current, previousOwn) ? previousOwn : nullptr;
-            }
+    // Optical-size vector lettering for 休 and 班. At small widths a second
+    // TextBlock with font padding would move or clip the native lunar line.
+    struct Line { float x1,y1,x2,y2; };
+    static constexpr Line restGlyph[] = {
+        {4,2,1.6f,6.2f},{3.2f,4.1f,3.2f,12},
+        {5.1f,5.1f,12.3f,5.1f},{8.6f,1.8f,8.6f,12.1f},
+        {8.4f,5.4f,4.9f,10.4f},{8.8f,5.4f,12.3f,10.4f}
+    };
+    static constexpr Line workGlyph[] = {
+        {1.4f,2.6f,4.4f,2.6f},{1.5f,6.4f,4.3f,6.4f},
+        {2.9f,2.6f,2.9f,10.6f},{1.3f,11.1f,4.4f,10.1f},
+        {5.1f,4.2f,5.9f,7.1f},{7.3f,1.9f,7.3f,7.3f},
+        {7.3f,7.3f,6.8f,9.8f},{6.8f,9.8f,5.4f,12.1f},
+        {8.9f,2.6f,12.4f,2.6f},{9.1f,6.6f,12.1f,6.6f},
+        {10.6f,2.6f,10.6f,11.5f},{8.4f,11.5f,12.7f,11.5f}
+    };
+    auto brush = c.CreateColorBrush(ink);
+    auto draw = [&](auto const& glyph) {
+        const float k = size/14.f;
+        for (auto line : glyph) {
+            auto path = c.CreateLineGeometry();
+            path.Start({left+line.x1*k,top+line.y1*k});
+            path.End({left+line.x2*k,top+line.y2*k});
+            auto stroke = c.CreateSpriteShape(path);
+            stroke.StrokeBrush(brush);
+            stroke.StrokeThickness(std::max(1.f,k*(rest?1.55f:1.28f)));
+            stroke.StrokeStartCap(comp::CompositionStrokeCap::Round);
+            stroke.StrokeEndCap(comp::CompositionStrokeCap::Round);
+            layer.Shapes().Append(stroke);
         }
-        wuxm::SolidColorBrush brush(color);
-        textBlock.Foreground(brush);
-        t_applyWrote = true;
-        return brush;
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-// Remembers the colour the label carried before the mod wrote its own, once per
-// label element. The value is read from the local-value store instead of by
-// reading the property back: reading the property back gives the effective value,
-// which is the mod's own brush once the shell has rewritten the text of a cell the
-// mod has already coloured, and which would also be pinned as a local value of the
-// label although it never was one.
-//
-// Why the local value is read: the shell's Foreground can be a local value written on
-// the element, which is how the days of the neighbouring months are dimmed, or a style
-// and inherited value, and telling those two apart is what keeps the restore from
-// dropping the first one to the colour of its parent. A local value which is not a
-// brush, a binding for instance, counts as no local value: the mod only has to take its
-// own layer of colour off.
-void SaveForeground(DayCell& cell, wuxc::TextBlock const& label) {
-    if (cell.hasSavedForeground) {
-        return;
-    }
-    try {
-        // A brush of the mod's own is not an original colour: it is what an earlier
-        // pass wrote, and saving it would make the mod put its own blue back on the
-        // day the cell stops being a holiday. A recycled day item is what runs into
-        // this, because the shell gives it its new date without touching a colour
-        // the mod has already put on the label. Nothing is saved then, and a later
-        // pass saves whatever the shell has set by the time it looks again; as long
-        // as nothing was saved, the restore falls back to clearing the property.
-        if (IsOwnBrush(label, cell.ownBrush)) {
-            return;
-        }
-        wf::IInspectable value =
-            label.ReadLocalValue(wuxc::TextBlock::ForegroundProperty());
-        if (auto brush = value.try_as<wuxm::Brush>()) {
-            cell.savedForeground = brush;
-            cell.savedForegroundWasLocal = true;
-        }
-        cell.hasSavedForeground = true;
-    } catch (...) {
-        // Nothing was saved: the colour is then taken back by clearing the
-        // property, which is what the cell falls back to anyway.
-    }
-}
-
-// Puts the colour of the label back the way the shell had it. A label whose
-// colour came from a local value gets that value back; a label which had none gets
-// the property cleared, so that the style and the inheritance it used before apply
-// again.
-void RestoreForeground(wuxc::TextBlock const& label, DayCell const& cell) {
-    try {
-        // Only a colour the mod itself wrote is taken back. A value the shell has
-        // set since - the dimmed colour of the days of the neighbouring months, for
-        // example - is left alone: the mod's colour is already gone from the label
-        // by then, and clearing the property would take the shell's own value away
-        // with it.
-        if (!IsOwnBrush(label, cell.ownBrush)) {
-            return;
-        }
-        if (cell.savedForegroundWasLocal && cell.savedForeground) {
-            label.Foreground(cell.savedForeground);
-        } else {
-            label.ClearValue(wuxc::TextBlock::ForegroundProperty());
-        }
-        t_applyWrote = true;
-    } catch (...) {
-    }
-}
-
-// Puts the shell's own text back. The calendar's LunarTextBlock is bound to the day
-// model in the shell's template; writing a local value replaces that binding. Putting
-// the binding back makes the shell's own data source supply the text again, which is
-// the value the system would draw for its current calendar settings. Returns false when
-// no binding was saved; the caller then takes the mod's text off instead.
-bool RestoreLabelBinding(wuxc::TextBlock const& label, DayCell& cell) {
-    if (!cell.hasSavedTextBinding || !cell.savedTextBinding) {
-        return false;
-    }
-
-    try {
-        label.SetBinding(wuxc::TextBlock::TextProperty(), cell.savedTextBinding);
-        cell.savedTextBinding = nullptr;
-        cell.hasSavedTextBinding = false;
-        t_applyWrote = true;
-        if (!t_loggedRestoreBinding) {
-            t_loggedRestoreBinding = true;
-            Wh_Log(L"Restored the second line by re-applying the shell's binding");
-        }
-        return true;
-    } catch (...) {
-        return false;
-    }
-}
-
-// The shell's lunar text of a cell which was reused for another month is written
-// after the mod has put the holiday name there, and that would take the name away
-// again. The text callback is what catches it: when the text is not the one the
-// mod wrote, the cell is applied to once more.
-// The callback only applies to the cell once more; the real decisions are all in
-// ApplyToDayItem, which refuses to re-enter while it is running, so the write the mod
-// does itself does not come back as another change.
-void OnLabelTextChanged(wux::DependencyObject const& sender) {
-    auto it = t_labelOwners.find(winrt::get_abi(sender));
-    if (it == t_labelOwners.end()) {
-        return;
-    }
-    if (auto item = it->second.get()) {
-        ApplyToDayItem(item);
-        // The shell has just written its own text over the mod's: the moment the sweep
-        // exists for, so it gets the full quiet period again.
-        StartSweepTimer();
-    }
+    };
+    if (rest) draw(restGlyph);
+    else draw(workGlyph);
+    return layer;
 }
 
 void ApplyToDayItem(wuxc::CalendarViewDayItem const& item) {
-    if (!item) {
-        return;
-    }
-
-    int32_t key = DateKeyFromDateTime(item.Date());
-    if (!key) {
-        return;
-    }
-
-    DayCell& cell = CellFor(item);
-    if (cell.busy) {
-        return;
-    }
-    cell.busy = true;
-    struct BusyGuard {
-        bool& busy;
-        ~BusyGuard() { busy = false; }
-    } guard{cell.busy};
-
-    // Read once per cell: only a calendar which is on screen may be read as "the
-    // system's second line is gone". A closed flyout keeps the cells alive but lets
-    // the shell empty their text, and clearing the mod's text then would wipe the
-    // calendar the user is about to open.
-    const bool calendarShown = CalendarIsShownNow();
-
-    // A day item which now shows another date was filled in by the shell again. A
-    // binding saved for the label element still applies and is kept; the colour state
-    // stays too, because it belongs to the label element, which is still the same one
-    // and still carries the mod's brush.
-    //
-    // The text the mod wrote is kept when a binding was saved: writing it as a local
-    // value detached that binding, so the shell cannot update the line for the new date
-    // until the binding is put back. Keeping appliedText lets the restore branch
-    // recognise its own text and do that. Without a saved binding there is nothing to
-    // put back, and the shell's own text is what the new date should show.
-    //
-    // The saved colour value is dropped, but the brush the mod wrote itself
-    // (ownBrush) is kept: the shell re-templates a recycled cell for its new date
-    // without touching a colour the mod has put there, so a value saved for the old
-    // date may be stale, while ownBrush is what still tells the mod's own colour
-    // from a colour the shell has set for the new date. That is what keeps
-    // SaveForeground() from saving the mod's own blue as the original colour of the
-    // new date, and RestoreForeground() from clearing a colour the shell has put
-    // there in the meantime.
-    if (cell.key != key) {
-        cell.key = key;
-        if (!cell.hasSavedTextBinding) {
-            cell.appliedText.clear();
-        }
-        cell.savedForeground = nullptr;
-        cell.hasSavedForeground = false;
-        cell.savedForegroundWasLocal = false;
-    }
-
-    const std::wstring desired = HolidayLabel(key);
-    const bool hasInfo = !desired.empty();
-
-    // The shell recycles day items, and a recycled item keeps whatever the mod
-    // put into it, so a new date is applied to as well.
-    if (cell.dateChangedToken == 0) {
-        try {
+    if (!item || g_shuttingDown) return;
+    try {
+        auto& cell = CellFor(item);
+        if (cell.busy) return;
+        cell.busy = true;
+        struct Guard { bool& busy; ~Guard(){ busy=false; } } guard{cell.busy};
+        if (!cell.dateChangedToken) {
             cell.dateChangedToken = item.RegisterPropertyChangedCallback(
                 wuxc::CalendarViewDayItem::DateProperty(),
-                [](wux::DependencyObject const& sender,
-                   wux::DependencyProperty const&) {
-                    if (auto dayItem =
-                            sender.try_as<wuxc::CalendarViewDayItem>()) {
-                        ApplyToDayItem(dayItem);
-                        StartSweepTimer();
-                    }
-                });
-        } catch (...) {
-            Wh_Log(L"Failed to register the date callback: %08X",
-                   winrt::to_hresult());
-        }
-    }
-
-    // The shell's named lunar/solar-term text block.
-    wuxc::TextBlock label = FindLabelTextBlock(item, cell.labelId);
-    if (!label) {
-        if (calendarShown && !hasInfo && DayItemHasContent(item)) {
-            t_seenCellWithoutInfo = true;
-        }
-        // Only a calendar which is on screen can be showing a stale holiday name.
-        // A closed flyout keeps the cells alive but lets the shell empty their
-        // second line, which must not be mistaken for the line being switched off.
-        if (calendarShown) {
-            // A block the mod wrote to before can still be in the cell while the
-            // named block is gone, hidden or empty. Do not leave the holiday name
-            // behind in it.
-            if (auto previous = cell.label.get()) {
-                if (!cell.appliedText.empty() &&
-                    ElementText(previous) == cell.appliedText) {
+                [](wux::DependencyObject const& sender, wux::DependencyProperty const&) noexcept {
                     try {
-                        previous.Text(L"");
-                        cell.appliedText.clear();
-                        t_applyWrote = true;
-                    } catch (...) {
-                    }
-                }
-            }
-            if (DayItemHasContent(item)) {
-                LogMissingSecondLine();
-            }
-        }
-        return;
-    }
-
-    // A text block which wasn't seen before: register the callback which notices
-    // the shell writing its own text, so that the holiday name survives it.
-    if (cell.label.get() != label) {
-        if (auto previous = cell.label.get()) {
-            if (!cell.appliedText.empty() &&
-                ElementText(previous) == cell.appliedText) {
-                try {
-                    previous.Text(L"");
-                    t_applyWrote = true;
-                } catch (...) {
-                }
-            }
-            if (cell.labelChangedToken) {
-                try {
-                    previous.UnregisterPropertyChangedCallback(
-                        wuxc::TextBlock::TextProperty(), cell.labelChangedToken);
-                } catch (...) {
-                }
-            }
-            t_labelOwners.erase(winrt::get_abi(previous));
-        }
-        cell.labelChangedToken = 0;
-
-        cell.label = winrt::make_weak(label);
-        cell.labelId = winrt::get_abi(label);
-        cell.appliedText.clear();
-        cell.savedTextBinding = nullptr;
-        cell.hasSavedTextBinding = false;
-        cell.savedForeground = nullptr;
-        cell.hasSavedForeground = false;
-        cell.savedForegroundWasLocal = false;
-        // A text block the shell has replaced carries no colour of the mod's, so
-        // nothing of the mod is left on it to recognise or to take back.
-        cell.ownBrush = nullptr;
-        cell.hadColor = false;
-        t_labelOwners[cell.labelId] = winrt::make_weak(item);
-
-        try {
-            cell.labelChangedToken = label.RegisterPropertyChangedCallback(
-                wuxc::TextBlock::TextProperty(),
-                [](wux::DependencyObject const& sender,
-                   wux::DependencyProperty const&) {
-                    OnLabelTextChanged(sender);
-                });
-        } catch (...) {
-            Wh_Log(L"Failed to register the text callback: %08X",
-                   winrt::to_hresult());
-        }
-
-    }
-
-    std::wstring current = ElementText(label);
-    if (calendarShown && !hasInfo) {
-        t_seenCellWithoutInfo = true;
-    }
-    if (calendarShown && !current.empty() && current != cell.appliedText) {
-        t_seenNativeSecondLine = true;
-    }
-    if (current.empty() && hasInfo) {
-        // The shell can clear the line after the lookup above. An empty second
-        // line is not a place to write a holiday name or a colour.
-        if (calendarShown) {
-            LogMissingSecondLine();
-        }
-        return;
-    }
-
-    if (!desired.empty() && current != desired) {
-        if (current != cell.appliedText) {
-            // Remember the binding the shell's text came from, before the local value
-            // below replaces it. The shell writes this line through a binding to the
-            // day model, so putting that binding back is what makes the shell supply
-            // the text again.
-            try {
-                bool savedBinding = false;
-                if (auto expression =
-                        label.GetBindingExpression(
-                            wuxc::TextBlock::TextProperty())) {
-                    if (auto binding = expression.ParentBinding()) {
-                        cell.savedTextBinding = binding;
-                        cell.hasSavedTextBinding = true;
-                        savedBinding = true;
-                        if (!t_loggedTextBinding) {
-                            t_loggedTextBinding = true;
-                            Wh_Log(L"Saved native text binding");
+                        if (auto day=sender.try_as<wuxc::CalendarViewDayItem>()) {
+                            ApplyToDayItem(day);
+                            StartSweepTimer();
                         }
-                    }
-                }
-                if (!savedBinding && !t_loggedNoTextBinding) {
-                    t_loggedNoTextBinding = true;
-                    Wh_Log(L"Native text binding unavailable");
-                }
-            } catch (...) {
-            }
+                    } catch (...) {}
+                });
         }
+        const int key = DateKeyFromDateTime(item.Date());
+        const auto mark = MarkForDay(key);
+        if (cell.key && cell.key != key) cell.Clear();
+        if (mark == Mark::None) return;
+        const float width=static_cast<float>(item.ActualWidth());
+        const float height=static_cast<float>(item.ActualHeight());
+        if (width<30 || height<25 || !IsElementVisible(item)) {
+            cell.Clear();
+            return;
+        }
+        const bool dark = item.ActualTheme()==wux::ElementTheme::Dark;
+        HIGHCONTRASTW hc{sizeof(hc)};
+        const bool contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)
+                              && (hc.dwFlags&HCF_HIGHCONTRASTON);
+        auto existing=Preview::GetElementChildVisual(item);
+        if (existing && existing!=cell.overlay) {
+            // Another extension or the shell already owns the slot.
+            cell.Clear();
+            return;
+        }
+        if (!existing || cell.dark!=dark || cell.contrast!=contrast ||
+            cell.width!=width || cell.height!=height) {
+            cell.Clear();
+            auto compositor=Preview::GetElementVisual(item).Compositor();
+            auto layer=MakeOverlay(compositor,mark,width,height,dark,contrast);
+            Preview::SetElementChildVisual(item,layer);
+            cell.overlay=layer;
+            cell.key=key;
+            cell.width=width;
+            cell.height=height;
+            cell.dark=dark;
+            cell.contrast=contrast;
+            t_applyWrote=true;
+        }
+        // Some shell templates give the day control its own corner radius.
         try {
-            label.Text(desired);
-            cell.appliedText = desired;
-            t_applyWrote = true;
-        } catch (...) {
-        }
-    } else if (desired.empty() && !cell.appliedText.empty() &&
-               current == cell.appliedText) {
-        // The mod's text is not wanted any more: put the shell's binding back, or
-        // take the text off when this build did not give the line a binding.
-        if (!RestoreLabelBinding(label, cell)) {
-            try {
-                label.Text(L"");
-                t_applyWrote = true;
-            } catch (...) {
+            cell.corners.Set(item,wuxc::Control::CornerRadiusProperty(),item.CornerRadius());
+        } catch (...) {}
+        // Keep Windows' lunar date, solar terms and festival names intact.
+        // Only tint the number on days off and an actual festival label.
+        std::vector<FoundElement> nodes;
+        CollectDescendants(item,nodes);
+        auto digits=std::to_wstring(key%100);
+        wuxc::TextBlock number{nullptr}, festival{nullptr};
+        for (auto const& node:nodes) {
+            auto block=node.element.try_as<wuxc::TextBlock>();
+            if (!block || !IsElementVisible(block)) continue;
+            auto text=ElementText(block);
+            if (ElementName(block)==kLunarTextBlockName) {
+                if (text==HolidayLabel(key) || text==L"除夕" || text==L"情人节")
+                    festival=block;
+            } else if (text==digits || text==L"0"+digits) {
+                number=block;
             }
         }
+        cell.placement.Place(number,width,height,
+                             number ? static_cast<int>(ElementText(number).size()) : 0);
+        if (contrast) return;
+        if (mark == Mark::Work) number = nullptr;
+        const Color rose=dark ? Color{255,255,143,160} : Color{255,228,53,85};
+        if (cell.number.Set(number,rose)) t_applyWrote=true;
+        if (cell.festival.Set(festival,rose)) t_applyWrote=true;
+    } catch (...) {
+        // A control can lose its visual tree in the middle of a month change.
     }
-
-    // Never claim a matching label that Windows supplied itself.
-    if (desired.empty() || cell.appliedText != desired) {
-        cell.appliedText.clear();
-    }
-
-    if (hasInfo) {
-        const auto color = desired == L"补班"
-            ? winrt::Windows::UI::Color{255, 247, 96, 93}
-            : winrt::Windows::UI::Color{255, 78, 161, 255};
-        SaveForeground(cell, label);
-        cell.ownBrush = SetForegroundIfDifferent(label, color, cell.ownBrush);
-        cell.hadColor = true;
-    } else if (cell.hadColor) {
-        RestoreForeground(label, cell);
-        cell.hadColor = false;
-    }
-
 }
 
-// Takes off the texts this mod wrote while the system's second line is no longer
-// present. This is the fallback for a shell which leaves the last text in cells
-// instead of clearing the line when the additional calendar is switched off.
-size_t ClearModTextOnCurrentThread() {
-    size_t cleared = 0;
-    for (auto& entry : t_cells) {
-        DayCell& cell = *entry.second;
-        auto item = cell.item.get();
-        if (!item || !IsElementVisible(item)) {
-            continue;
-        }
-        auto label = cell.label.get();
-        if (!label || cell.appliedText.empty() ||
-            ElementText(label) != cell.appliedText) {
-            continue;
-        }
 
-        // The system's line is gone, so the binding - if the shell uses one - will
-        // evaluate to an empty value. Putting the binding back is still better than
-        // leaving a local empty value on the block: when the line comes back, the
-        // binding follows the shell again instead of staying detached.
-        if (!RestoreLabelBinding(label, cell)) {
-            try {
-                label.Text(L"");
-                t_applyWrote = true;
-            } catch (...) {
-            }
-        }
 
-        cell.appliedText.clear();
-        cleared++;
-
-        if (cell.hadColor) {
-            RestoreForeground(label, cell);
-            cell.hadColor = false;
-        }
-    }
-    return cleared;
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// Keeping the calendar up to date
-
-// The shell writes the lunar text of a day cell which it reused for another month
-// asynchronously - after the mod has put the holiday name there - and it may
-// replace the text block as well, in which case the mod's text and its text
-// callback are gone. The cells are therefore looked at again a few times after
-// everything which can start such a rewrite. Only a cell whose text the shell took
-// back is written to, so a pass over an unchanged calendar costs a few comparisons.
+// Recheck the template as Windows finishes layout and recycles day cells.
 thread_local winrt::Windows::System::DispatcherQueueTimer t_sweepTimer{nullptr};
 thread_local winrt::Windows::System::DispatcherQueueTimer::Tick_revoker
     t_sweepTimerRevoker;
@@ -1196,20 +1008,6 @@ void UnregisterCalendarTriggersOnCurrentThread() {
 
 bool IsCalendarWindowClass(PCWSTR className);
 
-// The cheap answer for a cell which is being worked on right now: the CoreWindow knows
-// its own visibility without a walk, and the newer target uses what the last sweep found
-// out. A text callback can arrive while the flyout is closing, before the next sweep has
-// looked at the window, so the window is asked here rather than only once per pass.
-bool CalendarIsShownNow() {
-    if (t_windowTriggers.coreWindow) {
-        try {
-            return t_calendarShown && t_windowTriggers.coreWindow.Visible();
-        } catch (...) {
-        }
-    }
-    return t_calendarShown;
-}
-
 // Whether the calendar of this thread is on screen. The CoreWindow answers this where
 // there is one; the newer target has no CoreWindow, so its window is looked for by the
 // thread it was created on. A thread without a calendar window at all is not a reason to
@@ -1352,6 +1150,9 @@ void CollectDayItemsFromElement(wux::DependencyObject const& root,
     }
     budget--;
 
+    if (auto calendar = root.try_as<wuxc::CalendarView>()) {
+        StyleCalendar(calendar);
+    }
     // A day cell is neither looked into nor looked past: what is inside it is the day
     // number and the lunar text of that one day, and there is no calendar below it.
     if (auto dayItem = root.try_as<wuxc::CalendarViewDayItem>()) {
@@ -1456,9 +1257,6 @@ void SweepDayItems() {
     // Everything a pass writes sets this, so that a pass which only reads can be told
     // from one which changed something (see kSweepQuietTicksToStop).
     t_applyWrote = false;
-    t_seenNativeSecondLine = false;
-    t_seenCellWithoutInfo = false;
-
     // A pass arms state on this thread - the window events, the tracked cells and their
     // callbacks, the timer which called it - so the thread is initialized first: the unload
     // only takes apart what it finds on a thread which is marked as initialized.
@@ -1491,30 +1289,11 @@ void SweepDayItems() {
         i++;
     }
 
-    // The shell can leave the mod's text in the cells after the additional
-    // calendar is switched off. If no ordinary cell still has a second-line text
-    // of its own, take the mod's text off instead of leaving it on screen.
-    if (CalendarIsShownNow() &&
-        !t_seenNativeSecondLine && t_seenCellWithoutInfo) {
-        const size_t cleared = ClearModTextOnCurrentThread();
-        if (cleared) {
-            Wh_Log(L"The system's second line is gone; cleared %zu holiday text(s)",
-                   cleared);
-        }
-    }
     for (auto it = t_cells.begin(); it != t_cells.end();) {
         if (it->second->item.get()) {
             ++it;
         } else {
             it = t_cells.erase(it);
-        }
-    }
-
-    for (auto it = t_labelOwners.begin(); it != t_labelOwners.end();) {
-        if (it->second.get()) {
-            ++it;
-        } else {
-            it = t_labelOwners.erase(it);
         }
     }
 
@@ -1532,13 +1311,7 @@ void SweepDayItems() {
     }
 }
 
-// Undoes everything the mod did to the day cells of this thread: unregisters the two
-// property callbacks, puts the shell's binding and colour back while the cell still shows
-// what the mod wrote, clears the state and stops the timer. A cell the shell has
-// already repainted is left alone. Only cells which are still alive are handled; one
-// the shell has destroyed is filled in by the shell itself. Nothing here changes the
-// element tree, so the worst case is that the text and the colour are repainted a
-// moment later.
+// Detach the date callback and remove only the visuals and colors we own.
 void UninitializeDayItemsForCurrentThread() {
     for (auto& entry : t_cells) {
         DayCell& cell = *entry.second;
@@ -1557,33 +1330,10 @@ void UninitializeDayItemsForCurrentThread() {
             cell.dateChangedToken = 0;
         }
 
-        if (auto label = cell.label.get()) {
-            if (cell.labelChangedToken) {
-                try {
-                    label.UnregisterPropertyChangedCallback(
-                        wuxc::TextBlock::TextProperty(), cell.labelChangedToken);
-                } catch (...) {
-                }
-                cell.labelChangedToken = 0;
-            }
-            try {
-                // Only take back a text the mod wrote and the shell has not
-                // repainted since. A known binding is re-applied and the shell
-                // supplies the current value; without one, the mod's text is taken
-                // off rather than left in a cell the shell owns again.
-                if (!cell.appliedText.empty() &&
-                    ElementText(label) == cell.appliedText) {
-                    if (!RestoreLabelBinding(label, cell)) {
-                        label.Text(L"");
-                    }
-                }
-                if (cell.hadColor) {
-                    RestoreForeground(label, cell);
-                }
-            } catch (...) {
-            }
-        }
+        cell.Clear();
     }
+
+    RestoreCalendarCorners();
 
     // Swapped with an empty container instead of cleared: clear() keeps the buckets and
     // the capacity on a UI thread of the shell, which outlives the mod, so the memory of
@@ -1597,10 +1347,6 @@ void UninitializeDayItemsForCurrentThread() {
     {
         decltype(t_dayItems) empty;
         empty.swap(t_dayItems);
-    }
-    {
-        decltype(t_labelOwners) empty;
-        empty.swap(t_labelOwners);
     }
     t_sweepQuietTicks = 0;
 

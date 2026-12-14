@@ -1,0 +1,12 @@
+param([string]$arch='x64')
+$root=$PSScriptRoot
+$vc="$env:WINDHAWK_OFFLINE_KIT\tools\msvc\VC\Tools\MSVC\14.44.35207"
+$sdk="$env:WINDHAWK_OFFLINE_KIT\tools\sdk\c"
+$ver='10.0.26100.0'
+$env:PATH="$vc\bin\Hostx64\$arch;$vc\bin\Hostx64\x64;$sdk\bin\$ver\x64;$env:PATH"
+$env:INCLUDE="$vc\include;$vc\atlmfc\include;$sdk\Include\$ver\ucrt;$sdk\Include\$ver\shared;$sdk\Include\$ver\um;$sdk\Include\$ver\winrt;$sdk\Include\$ver\cppwinrt"
+$env:LIB="$vc\lib\$arch;$vc\atlmfc\lib\$arch;$sdk\ucrt\$arch;$sdk\um\$arch"
+$env:WindowsSdkDir="$sdk\"
+$env:WindowsSDKVersion="$ver\"
+$env:VCToolsInstallDir="$vc\"
+$env:VSLANG='1033'

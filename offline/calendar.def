@@ -1,0 +1,5 @@
+EXPORTS
+    InternalWhModPtr=?InternalWhModPtr@@3PEAXEA DATA
+    _Z10Wh_ModInitv=?Wh_ModInit@@YAHXZ
+    _Z15Wh_ModAfterInitv=?Wh_ModAfterInit@@YAXXZ
+    _Z12Wh_ModUninitv=?Wh_ModUninit@@YAXXZ

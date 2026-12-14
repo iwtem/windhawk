@@ -60,6 +60,15 @@ class CalendarTests(unittest.TestCase):
                 self.assertEqual(actual.get(day), expected.get(day), day)
                 day += timedelta(days=1)
 
+    def test_badges_preserve_native_text(self):
+        code = re.sub(r'/\*.*?\*/|//[^\n]*', '', SOURCE, flags=re.S)
+        self.assertNotRegex(code, r'\.Text\(\s*[^\s)]')
+        self.assertIn('Mark::Work : Mark::Rest', code)
+        self.assertIn('Mark::None', code)
+        self.assertIn('Preview::GetElementChildVisual(day) == overlay', code)
+        self.assertIn('Preview::SetElementChildVisual(day, nullptr)', code)
+        self.assertIn('cell.Clear()', code)
+
     def test_offline_contract(self):
         code = re.sub(r'/\*.*?\*/|//[^\n]*', '', SOURCE, flags=re.S)
         self.assertNotRegex(code, r'(?i)Wh_GetUrlContent|WinHttp|WinInet|URLDownload|'
