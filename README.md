@@ -1,6 +1,6 @@
 # Windhawk
 
-本分支保留 Windhawk 主程序源码，附带 [中国放假与补班离线插件](mods/README.md)。插件内置 2026、2027 年数据，需单独编译。参见[安全审查记录](mods/REVIEW.md)。
+本分支为[离线日历版](mods/OFFLINE.md)，仅支持[中国放假与补班](mods/README.md)。下方为上游项目介绍，官方安装包不包含本分支的修改。
 
 **The customization marketplace for Windows and programs.** Customize the Windows taskbar, Start menu, File Explorer and more with community-made mods, or create your own in C++.
 

@@ -294,7 +294,7 @@ class WindhawkPanel {
 	private _disposables: vscode.Disposable[] = [];
 	private _disposed = false;
 	private _language = 'en';
-	private _checkForUpdates = true;
+	private _checkForUpdates = false;
 	private _alwaysCompileModsLocally = false;
 	private _currentUpdateOp: AsyncOperation<void> | null = null;
 	private _currentImportOp: AsyncOperation<ImportUserDataResult> | null = null;
@@ -445,14 +445,16 @@ class WindhawkPanel {
 		const csp = [
 			`default-src 'none'`,
 			`style-src 'unsafe-inline' ${webview.cspSource}`,
-			`img-src ${webview.cspSource} https://i.imgur.com https://raw.githubusercontent.com https://mods.windhawk.net`,
+			`img-src ${webview.cspSource}`,
 			// Monaco's editor worker. The webview serves its resources cross-origin,
 			// so the loader wraps the worker in a blob; the bundle being ESM, that
 			// blob is a module script, which is fetched under script-src rather than
 			// worker-src. Both directives need blob: for the worker to start.
 			`script-src ${webview.cspSource} blob:`,
 			`worker-src ${webview.cspSource} blob:`,
-			`connect-src ${webview.cspSource} https://mods.windhawk.net https://update.windhawk.net https://ramensoftware.com`,
+			`connect-src ${webview.cspSource}`,
+			"form-action 'none'",
+			"frame-src 'none'",
 			`font-src ${webview.cspSource}`
 		];
 
@@ -1931,6 +1933,8 @@ class WindhawkViewProvider implements vscode.WebviewViewProvider {
 			`img-src ${webview.cspSource}`,
 			`script-src ${webview.cspSource}`,
 			`connect-src ${webview.cspSource}`,
+			"form-action 'none'",
+			"frame-src 'none'",
 			`font-src ${webview.cspSource}`
 		];
 

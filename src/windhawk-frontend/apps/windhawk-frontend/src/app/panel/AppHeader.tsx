@@ -135,7 +135,7 @@ function AppHeaderHosted() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { loggingEnabled, updateIsAvailable } = useContext(AppUISettingsContext);
+  const { loggingEnabled } = useContext(AppUISettingsContext);
 
   const buttons: HeaderButton[] = [
     {
@@ -143,12 +143,6 @@ function AppHeaderHosted() {
       route: '/',
       icon: faHome,
       testId: 'nav-home',
-    },
-    {
-      text: t('appHeader.explore'),
-      route: '/mods-browser',
-      icon: faList,
-      testId: 'nav-explore',
     },
     {
       text: t('appHeader.settings'),
@@ -160,23 +154,13 @@ function AppHeaderHosted() {
         title: t('general.status.loggingEnabled'),
       } : undefined,
     },
-    {
-      text: t('appHeader.about'),
-      route: '/about',
-      icon: faInfo,
-      testId: 'nav-about',
-      badge: updateIsAvailable ? {
-        status: 'error',
-        title: t('about.update.title'),
-      } : undefined,
-    },
   ];
 
   return (
     <Header data-testid="app-header">
       <HeaderLogo>
         <HeaderLogoButton type="button" onClick={() => navigate('/')}>
-          <LogoMark aria-hidden /> Windhawk
+          <LogoMark aria-hidden /> Windhawk · 离线日历
         </HeaderLogoButton>
       </HeaderLogo>
       <HeaderButtonsWrapper>

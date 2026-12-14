@@ -10,15 +10,12 @@
 //! Split into single-concern submodules:
 //! - `orchestrate`: the two prepare/body orchestrators + the named commit
 //!   section + the rename step + the config writer.
-//! - `download`: the precompiled-download arm (the install-side sibling of
-//!   `compiler::compile_mod`).
 //! - `migrate`: the mod-settings migration.
 //! - `cleanup`: the old-DLL removal sweeps, the mod storage folder's removal,
 //!   and the mod's runtime data, discarded on a fresh install and moved on a
 //!   rename.
 
 mod cleanup;
-mod download;
 mod migrate;
 pub mod orchestrate;
 

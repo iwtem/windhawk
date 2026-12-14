@@ -14,43 +14,8 @@
 namespace {
 
 constexpr auto kHandleNewProcessInterval = 1000;       // 1sec
-constexpr auto kUpdateInitialDelay = 1000 * 10;        // 10sec
-constexpr auto kUpdateInterval = 1000 * 60 * 60 * 24;  // 24h
-constexpr auto kUpdateRetryTime = 1000 * 60 * 60;      // 1h
 constexpr auto kModTasksDlgInitialDelay = 1000;        // 1sec
 constexpr auto kAppSettingsReloadDelay = 200;          // 200ms
-constexpr auto kUserProfileReloadDelay = 200;          // 200ms
-
-// Hashes the file content with FNV-1a, streaming it so that the whole content
-// is never held at once. Returns std::nullopt if the file can't be read, e.g.
-// while it's momentarily unavailable as it's being replaced.
-std::optional<ULONGLONG> GetFileContentHash(const std::filesystem::path& path) {
-    constexpr ULONGLONG kFnvOffsetBasis = 14695981039346656037ULL;
-    constexpr ULONGLONG kFnvPrime = 1099511628211ULL;
-
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return std::nullopt;
-    }
-
-    ULONGLONG hash = kFnvOffsetBasis;
-
-    char buffer[4096];
-    while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0) {
-        std::streamsize count = file.gcount();
-        for (std::streamsize i = 0; i < count; i++) {
-            hash ^= static_cast<unsigned char>(buffer[i]);
-            hash *= kFnvPrime;
-        }
-    }
-
-    if (file.bad()) {
-        return std::nullopt;
-    }
-
-    return hash;
-}
-
 ULONGLONG GetTaskbarProcessCreationTime() {
     HWND currentTaskbarWindow = FindWindow(L"Shell_TrayWnd", nullptr);
     if (!currentTaskbarWindow) {
@@ -108,7 +73,6 @@ BOOL CMainWindow::OnIdle() {
     enum {
         kServiceMutex,
         kAppSettingsChanged,
-        kUserProfileChanged,
         kModTasksChanged,
         kModStatusesChanged,
         kExplorerCrashed,
@@ -128,12 +92,6 @@ BOOL CMainWindow::OnIdle() {
     if (m_appConfigChangeNotification) {
         handleArray[handleCount] = m_appConfigChangeNotification->GetHandle();
         handleTypes[handleCount] = kAppSettingsChanged;
-        handleCount++;
-    }
-
-    if (m_userProfileChangeNotification) {
-        handleArray[handleCount] = m_userProfileChangeNotification->GetHandle();
-        handleTypes[handleCount] = kUserProfileChanged;
         handleCount++;
     }
 
@@ -183,29 +141,6 @@ BOOL CMainWindow::OnIdle() {
                     // every signal and read once they stop arriving.
                     SetTimer(Timer::kAppSettingsReload,
                              kAppSettingsReloadDelay);
-                    break;
-
-                case kUserProfileChanged:
-                    // The watcher is one-shot; re-arm right away so a write
-                    // during the delay below isn't missed.
-                    try {
-                        m_userProfileChangeNotification->ContinueMonitoring();
-                    } catch (const std::exception& e) {
-                        LOG(L"User profile ContinueMonitoring failed: %S",
-                            e.what());
-                        m_userProfileChangeNotification.reset();
-                    }
-
-                    if (m_disableUpdateCheck) {
-                        break;
-                    }
-
-                    // The file is published as a temp file and a rename, and
-                    // one change can be several writes. Restart the timer on
-                    // every signal and read once they stop arriving, so the
-                    // read doesn't race a replace.
-                    SetTimer(Timer::kUserProfileReload,
-                             kUserProfileReloadDelay);
                     break;
 
                 case kModTasksChanged:
@@ -302,10 +237,6 @@ int CMainWindow::OnCreate(LPCREATESTRUCT lpCreateStruct) {
     m_trayIcon.emplace(m_hWnd, UWM_TRAYICON, /*hidden=*/true);
     m_trayIcon->Create();
 
-    m_updateNotifier.emplace(
-        m_hWnd, static_cast<UINT_PTR>(Timer::kPendingUpdateNotification),
-        *m_trayIcon);
-
     // Arm before the first read, so a write which races it costs a redundant
     // reload instead of being missed.
     try {
@@ -326,22 +257,6 @@ int CMainWindow::OnCreate(LPCREATESTRUCT lpCreateStruct) {
             SessionMetadata::kCategoryModTask);
     } catch (const std::exception& e) {
         LOG(L"Tasks ChangeNotification failed: %S", e.what());
-    }
-
-    // Watch userprofile.json for changes made by any process (the periodic
-    // update check, the engine's mod installs/updates) so the tray update icon
-    // and tooltip stay current without an explicit notification.
-    try {
-        auto userProfileJsonPath =
-            StorageManager::GetInstance().GetUserProfileJsonPath();
-        m_userProfileChangeNotification.emplace(
-            userProfileJsonPath.parent_path());
-
-        // Seed the guard from the current file so a pending pre-existing
-        // notification is filtered.
-        m_lastProfileContentHash = GetFileContentHash(userProfileJsonPath);
-    } catch (const std::exception& e) {
-        LOG(L"User profile ChangeNotification failed: %S", e.what());
     }
 
     if (!m_trayOnly) {
@@ -389,19 +304,6 @@ void CMainWindow::OnTimer(UINT_PTR nIDEvent) {
             SetTimer(Timer::kHandleNewProcesses, kHandleNewProcessInterval);
             break;
 
-        case Timer::kUpdateCheck:
-            KillTimer(Timer::kUpdateCheck);
-
-            try {
-                m_updateChecker = std::make_unique<UpdateChecker>(
-                    m_portable ? UpdateChecker::kFlagPortable : 0,
-                    [this] { PostMessage(UWM_UPDATE_CHECKED); });
-            } catch (const std::exception& e) {
-                LOG(L"UpdateChecker failed: %S", e.what());
-                SetTimer(Timer::kUpdateCheck, kUpdateRetryTime);
-            }
-            break;
-
         case Timer::kReloadTrayIcons:
             KillTimer(Timer::kReloadTrayIcons);
             if (m_trayIcon) {
@@ -442,43 +344,11 @@ void CMainWindow::OnTimer(UINT_PTR nIDEvent) {
             }
             break;
 
-        case Timer::kPendingUpdateNotification:
-            m_updateNotifier->OnPollTimer();
-            break;
-
         case Timer::kAppSettingsReload:
             KillTimer(Timer::kAppSettingsReload);
             LoadSettings();
             break;
-
-        case Timer::kUserProfileReload:
-            KillTimer(Timer::kUserProfileReload);
-            ReloadUpdateStatus();
-            break;
     }
-}
-
-BOOL CMainWindow::OnPowerBroadcast(DWORD dwPowerEvent, DWORD_PTR dwData) {
-    if (dwPowerEvent == PBT_APMRESUMEAUTOMATIC && m_checkForUpdates &&
-        !m_updateChecker) {
-        KillTimer(Timer::kUpdateCheck);
-
-        ULONGLONG lastUpdateCheck;
-        try {
-            auto settings =
-                StorageManager::GetInstance().GetAppConfig(L"Settings", false);
-            lastUpdateCheck = std::wcstoull(
-                settings->GetString(L"LastUpdateCheck").value_or(L"0").c_str(),
-                nullptr, 10);
-        } catch (const std::exception& e) {
-            LOG(L"Getting LastUpdateCheck failed: %S", e.what());
-            lastUpdateCheck = 0;
-        }
-
-        SetTimer(Timer::kUpdateCheck, GetNextUpdateDelay(lastUpdateCheck));
-    }
-
-    return FALSE;
 }
 
 void CMainWindow::OnDpiChanged(UINT nDpiX, UINT nDpiY, PRECT pRect) {
@@ -526,7 +396,6 @@ LRESULT CMainWindow::OnTrayIcon(UINT uMsg, WPARAM wParam, LPARAM lParam) {
         kNone,
         kOpenUI,
         kOpenLegacyUI,
-        kOpenUpdatePage,
         kModTaskManager,
         kToolkit,
         kExit,
@@ -578,11 +447,7 @@ LRESULT CMainWindow::OnTrayIcon(UINT uMsg, WPARAM wParam, LPARAM lParam) {
             break;
 
         case AppTrayIcon::TrayAction::kBalloon:
-            if (m_updateNotifier->AppUpdateAvailable()) {
-                action = Action::kOpenUpdatePage;
-            } else {
-                action = Action::kOpenUI;
-            }
+            action = Action::kOpenUI;
             break;
 
         case AppTrayIcon::TrayAction::kContextMenu:
@@ -600,10 +465,6 @@ LRESULT CMainWindow::OnTrayIcon(UINT uMsg, WPARAM wParam, LPARAM lParam) {
             RunUI(nullptr, /*legacyUI=*/true);
             break;
 
-        case Action::kOpenUpdatePage:
-            OpenUpdatePage();
-            break;
-
         case Action::kModTaskManager:
             ShowLoadedModsDialog();
             break;
@@ -619,33 +480,6 @@ LRESULT CMainWindow::OnTrayIcon(UINT uMsg, WPARAM wParam, LPARAM lParam) {
                 StopService();
             }
             break;
-    }
-
-    return 0;
-}
-
-LRESULT CMainWindow::OnUpdateChecked(UINT uMsg, WPARAM wParam, LPARAM lParam) {
-    UpdateChecker::Result result = m_updateChecker->HandleResponse();
-    m_updateChecker.reset();
-
-    if (m_exitWhenUpdateCheckDone) {
-        DestroyWindow();
-        return 0;
-    }
-
-    if (!m_checkForUpdates) {
-        return 0;
-    }
-
-    if (SUCCEEDED(result.hrError)) {
-        m_updateNotifier->SetStatus(result.updateStatus,
-                                    UpdateNotifier::Announce::kNewlyFound);
-
-        SetLastUpdateTime();
-
-        SetTimer(Timer::kUpdateCheck, kUpdateInterval);
-    } else {
-        SetTimer(Timer::kUpdateCheck, kUpdateRetryTime);
     }
 
     return 0;
@@ -740,8 +574,6 @@ void CMainWindow::InitForNonPortableVersion() {
 bool CMainWindow::LoadSettings() {
     LANGID languageId;
     bool hideTrayIcon;
-    bool disableUpdateCheck;
-    ULONGLONG lastUpdateCheck;
     bool dontAutoShowToolkit;
     bool disableToolkitHotkey;
     int modTasksDlgDelay;
@@ -766,20 +598,6 @@ bool CMainWindow::LoadSettings() {
         }
 
         hideTrayIcon = settings->GetInt(L"HideTrayIcon").value_or(0);
-        disableUpdateCheck =
-            settings->GetInt(L"DisableUpdateCheck").value_or(0);
-
-        if (m_portable) {
-            lastUpdateCheck = std::wcstoull(
-                settings->GetString(L"LastUpdateCheck").value_or(L"0").c_str(),
-                nullptr, 10);
-        } else {
-            // For the non-portable version, update checking is done by another
-            // process; we observe its userprofile.json write via a file-change
-            // watcher.
-            lastUpdateCheck = 0;
-        }
-
         dontAutoShowToolkit =
             settings->GetInt(L"DontAutoShowToolkit").value_or(0);
 
@@ -824,40 +642,6 @@ bool CMainWindow::LoadSettings() {
         m_hideTrayIcon = hideTrayIcon;
     }
 
-    if (disableUpdateCheck != m_disableUpdateCheck) {
-        // For the non-portable version, update checking is done by another
-        // process; we observe its userprofile.json write via a file-change
-        // watcher.
-        if (m_portable) {
-            m_checkForUpdates = !disableUpdateCheck;
-            if (m_checkForUpdates) {
-                if (!m_updateChecker) {
-                    SetTimer(Timer::kUpdateCheck,
-                             GetNextUpdateDelay(lastUpdateCheck));
-                }
-            } else {
-                if (m_updateChecker) {
-                    m_updateChecker->Abort();
-                } else {
-                    KillTimer(Timer::kUpdateCheck);
-                }
-
-                // The write raises one more signal which settles, since a write
-                // here stays behind a guard it doesn't affect.
-                ResetLastUpdateTime();
-            }
-        }
-
-        if (disableUpdateCheck) {
-            m_updateNotifier->Clear();
-        } else if (auto updateStatus = UserProfile::GetUpdateStatus()) {
-            m_updateNotifier->SetStatus(*updateStatus,
-                                        UpdateNotifier::Announce::kAll);
-        }
-
-        m_disableUpdateCheck = disableUpdateCheck;
-    }
-
     if (dontAutoShowToolkit != m_dontAutoShowToolkit) {
         if (!dontAutoShowToolkit) {
             try {
@@ -898,39 +682,6 @@ bool CMainWindow::LoadSettings() {
     return true;
 }
 
-void CMainWindow::ReloadUpdateStatus() {
-    auto userProfileJsonPath =
-        StorageManager::GetInstance().GetUserProfileJsonPath();
-
-    // The directory watch also fires for sibling temp files and for the
-    // read-triggered write below. Skip unless userprofile.json itself changed
-    // since it was last handled. The guard is captured before the read, so a
-    // write which lands while the read is in progress is picked up by the
-    // signal it raises instead of being recorded as already handled.
-    std::optional<ULONGLONG> profileContentHash =
-        GetFileContentHash(userProfileJsonPath);
-    if (profileContentHash && profileContentHash == m_lastProfileContentHash) {
-        return;
-    }
-
-    m_lastProfileContentHash = profileContentHash;
-
-    // Reading may rewrite the file to refresh the id, OS, or app version. That
-    // write raises one more signal, whose pass finds nothing left to refresh
-    // and settles.
-    std::optional<UserProfile::UpdateStatus> updateStatus =
-        UserProfile::GetUpdateStatus();
-    if (!updateStatus) {
-        // Leave the notifier as it is, and drop the guard so the write this
-        // read lost to isn't filtered as already handled.
-        m_lastProfileContentHash.reset();
-        return;
-    }
-
-    m_updateNotifier->SetStatus(*updateStatus,
-                                UpdateNotifier::Announce::kIncrease);
-}
-
 void CMainWindow::Exit() {
     CloseUI();
 
@@ -938,20 +689,7 @@ void CMainWindow::Exit() {
         KillTimer(Timer::kHandleNewProcesses);
     }
 
-    if (m_updateNotifier) {
-        m_updateNotifier->CancelPending();
-    }
-
-    if (m_updateChecker) {
-        m_updateChecker->Abort();
-        m_exitWhenUpdateCheckDone = true;
-    } else {
-        if (m_checkForUpdates) {
-            KillTimer(Timer::kUpdateCheck);
-        }
-
-        DestroyWindow();
-    }
+    DestroyWindow();
 }
 
 void CMainWindow::StopService(HWND hWnd) {
@@ -1113,63 +851,6 @@ void CMainWindow::CloseUI() {
         UIControl::CloseUI();
     } catch (const std::exception& e) {
         LOG(L"CloseUI failed: %S", e.what());
-    }
-}
-
-UINT CMainWindow::GetNextUpdateDelay(ULONGLONG lastUpdateCheck) {
-    if (lastUpdateCheck == 0) {
-        return kUpdateInitialDelay;
-    }
-
-    ULONGLONG now = wil::filetime::convert_100ns_to_msec(
-        wil::filetime::to_int64(wil::filetime::get_system_time()));
-
-    ULONGLONG nextUpdateDelay = kUpdateInitialDelay;
-    ULONGLONG nextUpdateTime = lastUpdateCheck + kUpdateInterval;
-    if (nextUpdateTime > now) {
-        nextUpdateDelay = nextUpdateTime - now;
-        if (nextUpdateDelay < kUpdateInitialDelay) {
-            nextUpdateDelay = kUpdateInitialDelay;
-        } else if (nextUpdateDelay > kUpdateInterval) {
-            nextUpdateDelay = kUpdateInterval;
-        }
-    }
-
-    return static_cast<UINT>(nextUpdateDelay);
-}
-
-void CMainWindow::SetLastUpdateTime() {
-    ULONGLONG now = wil::filetime::convert_100ns_to_msec(
-        wil::filetime::to_int64(wil::filetime::get_system_time()));
-
-    try {
-        auto settings =
-            StorageManager::GetInstance().GetAppConfig(L"Settings", true);
-        settings->SetString(L"LastUpdateCheck", std::to_wstring(now).c_str());
-    } catch (const std::exception& e) {
-        LOG(L"%S", e.what());
-    }
-}
-
-void CMainWindow::ResetLastUpdateTime() {
-    try {
-        auto settings =
-            StorageManager::GetInstance().GetAppConfig(L"Settings", true);
-        settings->Remove(L"LastUpdateCheck");
-    } catch (const std::exception& e) {
-        LOG(L"%S", e.what());
-    }
-}
-
-void CMainWindow::OpenUpdatePage() {
-    PCWSTR url =
-        L"https://windhawk.net/download?version=" VER_FILE_VERSION_WSTR;
-
-    if ((int)(UINT_PTR)ShellExecute(m_hWnd, nullptr, url, nullptr, nullptr,
-                                    SW_SHOWNORMAL) <= 32) {
-        MessageBox(
-            L"Could not open the update page, please update Windhawk manually",
-            L"Error", MB_ICONERROR);
     }
 }
 

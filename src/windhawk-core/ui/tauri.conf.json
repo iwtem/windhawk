@@ -9,17 +9,21 @@
     "withGlobalTauri": true,
     "windows": [],
     "security": {
-      "csp": "default-src 'none'; img-src 'self' https://i.imgur.com https://raw.githubusercontent.com https://mods.windhawk.net; connect-src 'self' ipc: http://ipc.localhost https://mods.windhawk.net https://update.windhawk.net https://ramensoftware.com; style-src 'unsafe-inline' 'self'; script-src 'self'; worker-src 'self' blob:; font-src 'self'"
+      "csp": "default-src 'none'; img-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'unsafe-inline' 'self'; script-src 'self'; worker-src 'self' blob:; font-src 'self'; form-action 'none'; base-uri 'self'; frame-src 'none'; object-src 'none'"
     }
   },
   "bundle": {
     "active": false,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
     "publisher": "Ramen Software",
     "windows": {
       "webviewInstallMode": {
-        "type": "downloadBootstrapper"
+        "type": "skip"
       }
     }
   }

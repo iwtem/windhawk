@@ -31,7 +31,6 @@ enum class Action {
 void Initialize();
 void Run(Action action);
 void RunDaemon();
-void CheckForUpdates();
 void ExitApp(bool portable);
 void ExitAppAndWait(bool portable, DWORD timeout, DWORD excludeProcessId = 0);
 void RestartApp(DWORD timeout, bool trayOnly);
@@ -177,8 +176,7 @@ void Run(Action action) {
             break;
 
         case Action::kCheckForUpdates:
-            VERBOSE("Checking for updates");
-            CheckForUpdates();
+            VERBOSE("Offline build: update check ignored");
             break;
 
         case Action::kAppSettingsChanged:
@@ -328,19 +326,6 @@ void RunDaemon() {
     loop.Run();
 
     _Module.RemoveMessageLoop();
-}
-
-void CheckForUpdates() {
-    bool portable = StorageManager::GetInstance().IsPortable();
-
-    UpdateChecker m_updateChecker(portable ? UpdateChecker::kFlagPortable : 0,
-                                  nullptr);
-    UpdateChecker::Result result = m_updateChecker.HandleResponse();
-    THROW_IF_FAILED(result.hrError);
-
-    // The write to userprofile.json performed by the check above is observed by
-    // the running daemon's file watcher, which refreshes the tray. No explicit
-    // notification is needed.
 }
 
 // Asks the app to exit: this session's daemon in portable mode, the service

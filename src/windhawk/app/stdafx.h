@@ -57,7 +57,6 @@ extern CAppModule _Module;
 #include <tlhelp32.h>
 #include <userenv.h>
 #include <winevt.h>
-#include <winhttp.h>
 #include <wtsapi32.h>
 
 //////////////////////////////////////////////////////////////////////////
@@ -86,7 +85,6 @@ extern CAppModule _Module;
 // https://github.com/nlohmann/json#implicit-conversions
 #define JSON_USE_IMPLICIT_CONVERSIONS 0
 
-#include <winhttpwrappers/WinHTTPWrappers.h>
 #include <nlohmann/json.hpp>
 
 #include <wil/stl.h>  // must be included before other wil includes

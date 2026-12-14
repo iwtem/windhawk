@@ -420,10 +420,6 @@
     <ClCompile Include="task_manager_dlg.cpp" />
     <ClCompile Include="tray_icon.cpp" />
     <ClCompile Include="ui_control.cpp" />
-    <ClCompile Include="update_checker.cpp" />
-    <ClCompile Include="update_notifier.cpp" />
-    <ClCompile Include="user_profile_watcher.cpp" />
-    <ClCompile Include="userprofile.cpp" />
     <ClCompile Include="toolkit_dlg.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -450,13 +446,8 @@
     <ClInclude Include="task_manager_dlg.h" />
     <ClInclude Include="tray_icon.h" />
     <ClInclude Include="ui_control.h" />
-    <ClInclude Include="update_checker.h" />
-    <ClInclude Include="update_notifier.h" />
-    <ClInclude Include="user_profile_watcher.h" />
-    <ClInclude Include="userprofile.h" />
     <ClInclude Include="toolkit_dlg.h" />
     <ClInclude Include="var_init_once.h" />
-    <ClInclude Include="winhttpsimple.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="rsrc.rc" />

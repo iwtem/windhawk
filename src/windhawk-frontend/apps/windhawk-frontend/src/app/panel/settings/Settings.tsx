@@ -316,19 +316,6 @@ function Settings() {
             ]}
           />
         </SettingRow>
-        <SettingRow data-testid="app-setting" data-setting-key="disableUpdateCheck">
-          <SettingRowMeta
-            title={t('settings.updates.title')}
-            description={t('settings.updates.description')}
-          />
-          <Switch
-            data-testid="app-setting-switch"
-            checked={!appSettings.disableUpdateCheck}
-            onChange={(checked) => {
-              void writeAppSettings({ disableUpdateCheck: !checked });
-            }}
-          />
-        </SettingRow>
         <RunAtStartup />
         <SettingRow data-testid="app-setting" data-setting-key="devModeOptOut">
           <SettingRowMeta
@@ -388,22 +375,6 @@ function Settings() {
                     checked={appSettings.hideTrayIcon}
                     onChange={(checked) => {
                       void writeAppSettings({ hideTrayIcon: checked });
-                    }}
-                  />
-                </SettingRow>
-                <SettingRow
-                  data-testid="app-setting"
-                  data-setting-key="alwaysCompileModsLocally"
-                >
-                  <SettingRowMeta
-                    title={t('settings.alwaysCompileModsLocally.title')}
-                    description={t('settings.alwaysCompileModsLocally.description')}
-                  />
-                  <Switch
-                    data-testid="app-setting-switch"
-                    checked={appSettings.alwaysCompileModsLocally}
-                    onChange={(checked) => {
-                      void writeAppSettings({ alwaysCompileModsLocally: checked });
                     }}
                   />
                 </SettingRow>

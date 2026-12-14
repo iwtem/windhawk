@@ -26,6 +26,22 @@ import {
 } from './webviewIPC';
 /// #endif
 
+/// #if APP
+// This also covers links rendered after startup by the local Markdown viewer.
+// The native host independently rejects external navigation and new windows.
+function keepLinksLocal(event: MouseEvent) {
+  const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+  if (!anchor) return;
+  const url = new URL(anchor.getAttribute('href') || '', document.baseURI);
+  if (url.origin !== location.origin || url.protocol !== location.protocol) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+document.addEventListener('click', keepLinksLocal, true);
+document.addEventListener('auxclick', keepLinksLocal, true);
+/// #endif
+
 declare const WEBPACK_IS_TAURI: boolean;
 
 function WhenTranslationIsReady(

@@ -17,7 +17,6 @@
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <userenv.h>
-#include <winhttp.h>
 #include <wtsapi32.h>
 
 // STL

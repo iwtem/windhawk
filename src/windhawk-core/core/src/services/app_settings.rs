@@ -26,7 +26,6 @@ use windhawk_core_protocol::{
 use crate::callbacks::LogLevel;
 use crate::dispatch::decode_params;
 use crate::error::CoreError;
-use crate::services::profile::read_profile;
 use crate::services::settings_io::{
     open_tree, read_array, read_bool, read_number, read_string, write_array, write_bool,
     write_number, write_string,
@@ -35,7 +34,6 @@ use crate::services::wire::to_value_result;
 use crate::session::SessionInner;
 
 const SHOW_EXTERNAL_MODS: &str = "ShowExternalMods";
-const EXTERNAL_MODS_OPTION_AVAILABLE: &str = "ExternalModsOptionAvailable";
 
 /// `getAppSettings`: the full read with defaults; portable mode reports
 /// `disableRunUIScheduledTask` as `null` (the task only exists non-portable).
@@ -60,18 +58,17 @@ pub(crate) fn read_app_settings(session: &SessionInner) -> Result<AppSettings, C
     } else {
         Some(read_bool(app, "DisableRunUIScheduledTask")?)
     };
-    let show_external_mods = read_bool(app, SHOW_EXTERNAL_MODS)?;
-    let external_mods_unavailable =
-        !show_external_mods && !external_mods_option_offered(session, app)?;
+    let show_external_mods = false;
+    let external_mods_unavailable = true;
 
     let settings = AppSettings {
         language: read_string(app, "Language")?.unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned()),
         theme: read_string(app, "Theme")?.unwrap_or_else(|| DEFAULT_THEME.to_owned()),
-        disable_update_check: read_bool(app, "DisableUpdateCheck")?,
+        disable_update_check: true,
         disable_run_ui_scheduled_task,
         dev_mode_opt_out: read_bool(app, "DevModeOptOut")?,
         hide_tray_icon: read_bool(app, "HideTrayIcon")?,
-        always_compile_mods_locally: read_bool(app, "AlwaysCompileModsLocally")?,
+        always_compile_mods_locally: true,
         dont_auto_show_toolkit: read_bool(app, "DontAutoShowToolkit")?,
         disable_toolkit_hotkey: read_bool(app, "DisableToolkitHotkey")?,
         mod_tasks_dialog_delay: read_number(app, "ModTasksDialogDelay", 5000)?,
@@ -91,38 +88,9 @@ pub(crate) fn read_app_settings(session: &SessionInner) -> Result<AppSettings, C
     Ok(settings)
 }
 
-/// Whether the external-mods option is offered whether or not it is on: by the
-/// manual value, or unless the regular catalog's flag, as the last catalog sync
-/// cached it, makes it unavailable. A profile that cannot be read caches no
-/// flag.
-fn external_mods_option_offered(
-    session: &SessionInner,
-    app: &dyn SettingsTree,
-) -> Result<bool, CoreError> {
-    Ok(read_bool(app, EXTERNAL_MODS_OPTION_AVAILABLE)?
-        || !read_profile(session).is_ok_and(|profile| profile.app_external_mods_unavailable()))
-}
-
-/// Whether the external-mods option is on: external mods are listed, and a
-/// fresh install of one is allowed.
-pub(crate) fn show_external_mods(session: &SessionInner) -> Result<bool, CoreError> {
-    let storage = session.storage();
-    read_bool(
-        &*open_tree(storage, &storage.app_settings_tree(), false)?,
-        SHOW_EXTERNAL_MODS,
-    )
-}
-
-/// The app language, the default one when it is unset or empty.
-pub(crate) fn app_language(session: &SessionInner) -> Result<String, CoreError> {
-    let storage = session.storage();
-    let language = read_string(
-        &*open_tree(storage, &storage.app_settings_tree(), false)?,
-        "Language",
-    )?;
-    Ok(language
-        .filter(|language| !language.is_empty())
-        .unwrap_or_else(|| DEFAULT_LANGUAGE.to_owned()))
+/// No third-party repository in the offline edition.
+pub(crate) fn show_external_mods(_session: &SessionInner) -> Result<bool, CoreError> {
+    Ok(false)
 }
 
 /// `previewAppSettingsEffects`: the restart predicate only, no write.
@@ -159,13 +127,7 @@ pub(crate) fn apply_patch(
 
     // Checked before any side effect, so a refused patch changes nothing.
     if patch.show_external_mods == Some(true) {
-        let app = open_tree(storage, &storage.app_settings_tree(), false)?;
-        if !read_bool(&*app, SHOW_EXTERNAL_MODS)? && !external_mods_option_offered(session, &*app)?
-        {
-            return Err(CoreError::invalid_request(
-                "Cannot turn on showExternalMods: the option is not available on this machine",
-            ));
-        }
+        return Err(CoreError::invalid_request("External mods are offline"));
     }
 
     if storage.portable() {
@@ -206,8 +168,8 @@ pub(crate) fn apply_patch(
                 );
             }
         }
-        if let Some(disable_update_check) = patch.disable_update_check {
-            enable_scheduled_task(session, "WindhawkUpdateTask", !disable_update_check, cancel);
+        if patch.disable_update_check.is_some() {
+            enable_scheduled_task(session, "WindhawkUpdateTask", false, cancel);
         }
         // A present bool toggles the task (enable iff not disabled); absent/null
         // (`None`) does nothing. (A non-portable `null` once enabled the task;
@@ -345,8 +307,8 @@ fn serialize(session: &SessionInner, patch: &AppSettingsPatch) -> Result<(), Cor
         if let Some(v) = &patch.theme {
             write_string(tree, "Theme", v)?;
         }
-        if let Some(v) = patch.disable_update_check {
-            write_bool(tree, "DisableUpdateCheck", v)?;
+        if patch.disable_update_check.is_some() {
+            write_bool(tree, "DisableUpdateCheck", true)?;
         }
         // disableRunUIScheduledTask is written only for a present bool (the TS
         // `!= null ? {...} : rest`); portable mode never reaches here with one.
@@ -361,8 +323,8 @@ fn serialize(session: &SessionInner, patch: &AppSettingsPatch) -> Result<(), Cor
         if let Some(v) = patch.hide_tray_icon {
             write_bool(tree, "HideTrayIcon", v)?;
         }
-        if let Some(v) = patch.always_compile_mods_locally {
-            write_bool(tree, "AlwaysCompileModsLocally", v)?;
+        if patch.always_compile_mods_locally.is_some() {
+            write_bool(tree, "AlwaysCompileModsLocally", true)?;
         }
         if let Some(v) = patch.dont_auto_show_toolkit {
             write_bool(tree, "DontAutoShowToolkit", v)?;

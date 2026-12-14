@@ -21,7 +21,7 @@ use crate::gate::ShutdownGate;
 use crate::locks::ResourceLocks;
 use crate::pending::PendingArtifacts;
 use crate::runtime::{OperationRegistry, PreparedOp};
-use crate::services::{CatalogCache, HotkeyCaptureSlot, ProfileState, Storage};
+use crate::services::{HotkeyCaptureSlot, ProfileState, Storage};
 
 /// The port bundle wired in by the composition root (the FFI crate in
 /// production, in-memory fakes in tests). One field per external port the
@@ -65,11 +65,6 @@ pub struct SessionInner {
     /// Profile read-modify-write coordination and last-own-write mtime; holds
     /// no durable data.
     profile_state: ProfileState,
-    /// The repository client's catalog validator cache: the last catalog
-    /// fetched plus its `ETag`, so a repeat fetch revalidates instead of
-    /// re-downloading. Holds no durable data - the repository confirms every
-    /// hit.
-    catalog_cache: Arc<CatalogCache>,
     /// DLLs written by in-flight compile/install operations, excluded from
     /// concurrent old-DLL cleanup.
     pending: Arc<PendingArtifacts>,
@@ -120,12 +115,6 @@ impl SessionInner {
 
     pub fn profile_state(&self) -> &ProfileState {
         &self.profile_state
-    }
-
-    /// The catalog validator cache, cloned into the repository client's
-    /// per-command capture so an operation body holds no session reference.
-    pub fn catalog_cache(&self) -> Arc<CatalogCache> {
-        self.catalog_cache.clone()
     }
 
     /// The pending-artifact set: in-flight operations register their
@@ -260,7 +249,6 @@ impl Session {
                 deps,
                 locks: ResourceLocks::new(),
                 profile_state: ProfileState::new(),
-                catalog_cache: Arc::new(CatalogCache::default()),
                 pending: Arc::new(PendingArtifacts::new()),
                 removals: DeferredRemovals::new(session.clone()),
                 hotkey_capture: Arc::new(HotkeyCaptureSlot::default()),

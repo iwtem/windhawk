@@ -6,7 +6,6 @@ import AppHeader from './AppHeader';
 import usePopupDismissOnScroll from './usePopupDismissOnScroll';
 import { ModsBrowserOnline } from './mods-browser';
 /// #if APP
-import { About } from './about';
 import { ModPreview, ModsBrowserLocal } from './mods-browser';
 import SafeModeIndicator from './SafeModeIndicator';
 import { Settings } from './settings';
@@ -192,37 +191,12 @@ const routeConfigApp = [
         element: <ModPreview ContentWrapper={ContentWrapper} />,
       },
       {
-        path: 'mods-browser',
-        element: (
-          <>
-            <ModsBrowserOnline ContentWrapper={ContentWrapper} />
-            <CreateNewModButton />
-          </>
-        ),
-        children: [
-          {
-            path: ':modId',
-            element: null,
-          },
-        ],
-      },
-      {
         path: 'settings',
         element: <ContentWrapperWithOutlet key="settings" />,
         children: [
           {
             index: true,
             element: <Settings />,
-          },
-        ],
-      },
-      {
-        path: 'about',
-        element: <ContentWrapperWithOutlet key="about" />,
-        children: [
-          {
-            index: true,
-            element: <About />,
           },
         ],
       },

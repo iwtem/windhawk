@@ -196,6 +196,11 @@ pub fn compile_mod(
     pch_folder: Option<&str>,
     ctx: &OpContext,
 ) -> Result<CompileOutput, CoreError> {
+    if !matches!(storage_id, "local@china-holidays-offline" | "china-holidays-offline") {
+        return Err(CoreError::invalid_request(
+            "Only the offline calendar is supported by this build",
+        ));
+    }
     let storage = session.storage();
     let info = storage.info();
     let arm64_enabled = session.arm64_enabled();

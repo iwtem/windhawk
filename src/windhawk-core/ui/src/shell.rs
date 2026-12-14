@@ -51,15 +51,7 @@
 //!   for the app's own origins on the core object's `PermissionRequested` event, leaving
 //!   every other kind - camera, microphone, geolocation - to prompt as before. Where the
 //!   copies then LAND is a separate matter, and the `clipboard` module's business.
-//! - **External links.** Donate/GitHub/homepage links are `<a target="_blank">`, and a mod
-//!   README's markdown links are plain same-window anchors; in a webview both must go to
-//!   the system rather than load in the app. WebView2 splits the two ways one can arrive,
-//!   so both hooks are wired: [`handle_navigation`] takes a same-window top-level
-//!   navigation, and [`handle_new_window`] takes the `target="_blank"` / `window.open`
-//!   case, which WebView2 raises as a new-window request and never as a navigation. Either
-//!   way [`is_external`] decides - a real (non-`localhost`) `http(s)` host or a `mailto:`
-//!   address - and the target is handed to the Tauri opener plugin; the in-webview
-//!   navigation is cancelled, and the second webview is denied.
+//! - **Offline navigation.** Only the built-in app origin may navigate.
 //!
 //! The `data-content` panel attribute the extension sets is NOT injected here: its
 //! value is front-end-internal, so the `tauri` build mode (the sibling front-end
@@ -72,7 +64,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde::Deserialize;
 use tauri::webview::{Color, NewWindowResponse};
 use tauri::{AppHandle, Url, WebviewWindow};
-use tauri_plugin_opener::OpenerExt;
 use tauri_runtime_wry::WebviewWryExt;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX,
@@ -1444,68 +1435,27 @@ fn theme_init_script_for(theme: &Theme) -> String {
     )
 }
 
-/// A navigation handler for the main window: hand a top-level navigation to an
-/// externally-openable target ([`is_external`]) to the system (returning `false` to cancel
-/// the in-webview navigation), and allow everything in-app (the asset/IPC `*.localhost`
-/// origins and hash routing). Wired as the window's `on_navigation` callback.
-///
-/// The mod README's markdown links arrive here rather than at [`handle_new_window`]: the
-/// renderer sets no `target`, so they are same-window navigations.
-pub fn handle_navigation(app: &AppHandle, url: &Url) -> bool {
-    if !is_external(url) {
-        return true;
-    }
-    open_externally(app, url);
-    false
+// Tauri serves this virtual origin from packaged assets. Do not hand links
+// to an OS browser or allow navigation to arbitrary localhost ports.
+fn offline_page(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str() == Some("tauri.localhost")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
-/// A new-window handler for the main window: hand a request for an externally-openable
-/// target ([`is_external`]) to the system, and deny the new webview in every case. Wired
-/// as the window's `on_new_window` callback.
-///
-/// This is the hook that carries `<a target="_blank">` and `window.open`: WebView2 raises
-/// `NewWindowRequested` for those and no `NavigationStarting`, so [`handle_navigation`]
-/// never sees them and they would otherwise be silently dead (wry denies a new-window
-/// request with no handler registered). The deny is unconditional because the app has a
-/// single window: an in-app `window.open` has no more business spawning a second webview
-/// than an external link has opening inside this one.
-pub fn handle_new_window(app: &AppHandle, url: &Url) -> NewWindowResponse<tauri::DynRuntime> {
-    if is_external(url) {
-        open_externally(app, url);
-    }
+pub fn handle_navigation(_app: &AppHandle, url: &Url) -> bool {
+    offline_page(url)
+}
+
+pub fn handle_new_window(_app: &AppHandle, _url: &Url) -> NewWindowResponse<tauri::DynRuntime> {
     NewWindowResponse::Deny
 }
 
-/// Hand a URL to its registered system handler - the browser, the mail client - through
-/// the Tauri opener plugin, reporting a failure to the diagnostic output. Best effort:
-/// there is nowhere else for the link to go.
-fn open_externally(app: &AppHandle, url: &Url) {
-    if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
-        eprintln!("windhawk-ui: failed to open external link '{url}': {error}");
-    }
-}
-
-/// Whether a link target is one the system, not this webview, should open: a real
-/// `http(s)` host - any host but Tauri's `*.localhost` app/IPC origins - or a `mailto:`
-/// address. Everything else stays in the app.
-///
-/// This is a scheme ALLOWLIST, and it is the only one on the path. What it admits reaches
-/// `ShellExecute` (the opener plugin filters nothing of its own), and the hrefs behind it
-/// are mod metadata and mod README markdown - author-supplied text. The front-end
-/// sanitizer admits the same three schemes, but it is the untrusted side of the IPC
-/// boundary, so this check stands on its own rather than on that one holding.
-fn is_external(url: &Url) -> bool {
-    match url.scheme() {
-        "http" | "https" => url.host_str().is_some_and(|host| !is_app_host(host)),
-        // No host to vet: a `mailto:` addresses the mail client, not a server.
-        "mailto" => true,
-        _ => false,
-    }
-}
-
 /// Whether a URL addresses one of the app's own pages: `http(s)` on Tauri's `*.localhost`
-/// origins. The positive counterpart to [`is_external`] rather than its negation, which
-/// would also admit the schemes that are neither (`file:`, `data:`, ...) - the difference
+/// origins. A scheme check also excludes schemes that
+/// are not page origins (`file:`, `data:`, ...) - the difference
 /// that matters where this is used to GRANT something ([`allow_clipboard_access`]).
 fn is_app_origin(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(is_app_host)
@@ -1827,16 +1777,18 @@ mod tests {
     }
 
     #[test]
-    fn external_links_are_detected_but_app_origins_are_not() {
-        assert!(is_external(&Url::parse("https://github.com/x").unwrap()));
-        assert!(is_external(
-            &Url::parse("http://i.imgur.com/a.png").unwrap()
-        ));
-        assert!(!is_external(
-            &Url::parse("http://tauri.localhost/index.html").unwrap()
-        ));
-        assert!(!is_external(&Url::parse("http://ipc.localhost/").unwrap()));
-        assert!(!is_external(&Url::parse("tauri://localhost/").unwrap()));
+    fn only_the_embedded_page_can_navigate() {
+        assert!(offline_page(&Url::parse("http://tauri.localhost/index.html#/settings").unwrap()));
+        for url in [
+            "https://github.com/x",
+            "mailto:dev@example.com",
+            "http://localhost:8888/",
+            "http://tauri.localhost:8080/",
+            "file:///C:/test",
+            "https://tauri.localhost.example.org/",
+        ] {
+            assert!(!offline_page(&Url::parse(url).unwrap()));
+        }
     }
 
     #[test]
@@ -1847,42 +1799,11 @@ mod tests {
         assert!(requesting_origin_is_ours("http://ipc.localhost/"));
         assert!(!requesting_origin_is_ours("https://mods.windhawk.net/"));
         assert!(!requesting_origin_is_ours("https://localhost.example.com/"));
-        // The schemes is_external leaves in the app are not app origins either: a grant
+        // Other schemes are not app origins: a grant
         // needs its own allowlist, not the negation of the link test.
         assert!(!requesting_origin_is_ours("file:///C:/x.html"));
         assert!(!requesting_origin_is_ours("data:text/html,<b>x</b>"));
         // An origin that will not parse falls back to WebView2's dialog.
         assert!(!requesting_origin_is_ours(""));
-    }
-
-    #[test]
-    fn mail_links_open_externally_whatever_their_case() {
-        // A mod's `@donate`/README can address the mail client; it has no host to vet.
-        assert!(is_external(&Url::parse("mailto:dev@example.com").unwrap()));
-        assert!(is_external(
-            &Url::parse("mailto:dev@example.com?subject=Hi").unwrap()
-        ));
-        // Url::parse lowercases the scheme, so the match arm sees it however it was written.
-        assert!(is_external(&Url::parse("MAILTO:dev@example.com").unwrap()));
-    }
-
-    #[test]
-    fn no_other_scheme_reaches_the_system_handler() {
-        // The allowlist is this function alone: what it admits is handed to ShellExecute,
-        // and the hrefs behind it are mod-author text. Anything that is not http(s) or
-        // mailto stays in the app, whatever a front-end sanitizer did or did not catch.
-        for url in [
-            "file:///C:/Windows/System32/calc.exe",
-            "ms-msdt:/id%20PCWDiagnostic",
-            "javascript:alert(1)",
-            "data:text/html,<script>alert(1)</script>",
-            "vscode://x/y",
-            "ftp://example.com/x",
-        ] {
-            assert!(
-                !is_external(&Url::parse(url).unwrap()),
-                "{url} must not be handed to the system"
-            );
-        }
     }
 }

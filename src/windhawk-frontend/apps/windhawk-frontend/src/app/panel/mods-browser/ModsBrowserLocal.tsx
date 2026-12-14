@@ -1,6 +1,5 @@
 import { AppUISettingsContext } from '@app/appUISettings';
 import { DropdownModal, InputWithContextMenu } from '@app/components/InputWithContextMenu';
-import { ProgressSpin } from '@app/components/ProgressSpin';
 import { useNavigationBlock } from '@app/navigationBlock';
 import {
   familyMemberOf,
@@ -9,15 +8,10 @@ import {
   isLocalModId,
   isMobile,
   readStoredValue,
-  shuffleArray,
   writeStoredValue,
 } from '@app/utils';
-import { editMod, forkMod, useGetFeaturedMods } from '@app/webviewIPC';
-import {
-  type ModMetadata,
-  type RepositoryDetails,
-} from '@app/webviewIPCMessages';
-import { faFilter, faGripVertical, faHdd, faList, faSearch, faStar } from '@fortawesome/free-solid-svg-icons';
+import { editMod, forkMod } from '@app/webviewIPC';
+import { faFilter, faGripVertical, faHdd, faList, faSearch } from '@fortawesome/free-solid-svg-icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { App, Button, Empty, type InputRef } from 'antd';
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -136,16 +130,6 @@ const GroupBlock = styled.div`
 const EmptyGroupLine = styled.div`
   color: var(--whui-text-secondary);
 `;
-
-const ExploreModsButton = styled(Button)`
-  height: 100%;
-  font-size: 22px;
-`;
-
-type FeaturedModDetailsType = {
-  metadata: ModMetadata;
-  details: RepositoryDetails;
-};
 
 // Which sort a block's table is under: the ungrouped block is '', every other
 // key is a group id.
@@ -269,10 +253,6 @@ function ModsBrowserLocal({ ContentWrapper }: Props) {
     onModReplaced: swapModGroupMembers,
     readListingOnMount: true,
   });
-
-  const [featuredMods, setFeaturedMods] = useState<
-    Record<string, FeaturedModDetailsType> | undefined | null
-  >(undefined);
 
   const [filterText, setFilterText] = useState('');
   const [filterOptions, setFilterOptions] = useState<Set<string>>(new Set());
@@ -649,45 +629,7 @@ function ModsBrowserLocal({ ContentWrapper }: Props) {
     [selectedMods]
   );
 
-  const featuredModsShuffled = useMemo(() => {
-    return featuredMods && shuffleArray([...Object.entries(featuredMods)]);
-  }, [featuredMods]);
-
-  const featuredModsFilteredAndSorted = useMemo(() => {
-    if (!featuredModsShuffled) {
-      return featuredModsShuffled;
-    }
-
-    const maxFeaturedModsToShow = 5;
-
-    // Return a random sample of non-installed mods. A mod whose family member
-    // is installed is on the machine in that form.
-    const notInstalled = featuredModsShuffled.filter(([modId]) => {
-      const familyMember = familyMemberOf(modId);
-      return (
-        !installedMods?.[modId] &&
-        !(familyMember && installedMods?.[familyMember])
-      );
-    });
-    return notInstalled.slice(0, maxFeaturedModsToShow);
-  }, [featuredModsShuffled, installedMods]);
-
   const { devModeOptOut } = useContext(AppUISettingsContext);
-
-  const { getFeaturedMods } = useGetFeaturedMods();
-
-  const refreshFeaturedMods = useCallback(async () => {
-    const result = await getFeaturedMods({});
-    if (result.status === 'reply') {
-      setFeaturedMods(result.data.featuredMods);
-    }
-  }, [getFeaturedMods]);
-
-  useEffect(() => {
-    void (async () => {
-      await refreshFeaturedMods();
-    })();
-  }, [refreshFeaturedMods]);
 
   // A local mod is the one copy of itself: with nothing on the machine there is
   // no repository side for its details to fall back to, so the pane would sit
@@ -1151,12 +1093,8 @@ function ModsBrowserLocal({ ContentWrapper }: Props) {
             {noInstalledMods ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={t('home.installedMods.noMods')}
-              >
-                <Button type="primary" onClick={() => navigate('/mods-browser')}>
-                  {t('home.browse')}
-                </Button>
-              </Empty>
+                description="请用本地编辑器编译并启用离线日历插件。"
+              />
             ) : noFilteredResults ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1243,75 +1181,13 @@ function ModsBrowserLocal({ ContentWrapper }: Props) {
               </BlocksContainer>
             )}
           </ContentHeldStill>
-          <SectionHeader>
-            <h2>
-              <SectionIcon icon={faStar} /> {t('home.featuredMods.title')}
-            </h2>
-          </SectionHeader>
-          {featuredModsFilteredAndSorted === undefined ? (
-            <ProgressSpin size="large" description={t('general.status.loading')} />
-          ) : featuredModsFilteredAndSorted === null ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={t('general.status.loadingFailed')}
-            >
-              <Button type="primary" onClick={() => navigate('/mods-browser')}>
-                {t('home.browse')}
-              </Button>
-            </Empty>
-          ) : featuredModsFilteredAndSorted.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={t('home.featuredMods.noMods')}
-            >
-              <Button type="primary" onClick={() => navigate('/mods-browser')}>
-                {t('home.browse')}
-              </Button>
-            </Empty>
-          ) : (
-            <ModsGrid data-testid="featured-mods">
-              {featuredModsFilteredAndSorted.map(([modId, mod]) => (
-                <ModCard
-                  key={modId}
-                  modId={modId}
-                  // No ribbon: what is featured here is what is not on the
-                  // machine, so there is no installed state to report on one.
-                  title={mod.metadata.name || modId}
-                  description={mod.metadata.description}
-                  modMetadata={mod.metadata}
-                  repositoryDetails={mod.details}
-                  buttons={[
-                    {
-                      type: 'action',
-                      text: t('mod.details'),
-                      testId: 'mod-card-details',
-                      onClick: () => {
-                        setDetailsButtonClicked(true);
-                        navigate('/mods/featured/' + modId);
-                      },
-                    },
-                  ]}
-                />
-              ))}
-              <ExploreModsButton
-                size="large"
-                onClick={() => navigate('/mods-browser')}
-              >
-                {t('home.featuredMods.explore')}
-              </ExploreModsButton>
-            </ModsGrid>
-          )}
         </ModsContainer>
       </ContentWrapper>
       {displayedModId && (
         <ContentWrapper>
           <ModDetails
             modId={displayedModId}
-            // The catalog side of a mod opened out of the featured strip, which
-            // is the only mod here this screen has one for.
-            repositoryModDetails={
-              showsInstalledMod ? undefined : featuredMods?.[displayedModId]
-            }
+            repositoryModDetails={undefined}
             goBack={() => {
               // If we ever clicked on Details, go back.
               // Otherwise, we probably arrived from a different location,

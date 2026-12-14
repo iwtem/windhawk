@@ -8,10 +8,6 @@
 #include "task_manager_dlg.h"
 #include "toolkit_dlg.h"
 #include "tray_icon.h"
-#include "update_checker.h"
-#include "update_notifier.h"
-#include "user_profile_watcher.h"
-#include "userprofile.h"
 
 class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
                     public CMessageFilter,
@@ -23,7 +19,6 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
     enum {
         UWM_DAEMON_COMMAND = WM_APP,
         UWM_TRAYICON,
-        UWM_UPDATE_CHECKED,
     };
 
     // Requests another windhawk.exe instance can hand to the daemon of its
@@ -39,12 +34,9 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
    private:
     enum class Timer {
         kHandleNewProcesses = 1,
-        kUpdateCheck,
         kReloadTrayIcons,
         kModTasksDlgCreate,
-        kPendingUpdateNotification,
         kAppSettingsReload,
-        kUserProfileReload,
     };
 
     enum class Hotkey {
@@ -59,12 +51,10 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
         MSG_WM_DESTROY(OnDestroy)
         MSG_WM_HOTKEY(OnHotKey)
         MSG_WM_TIMER(OnTimer)
-        MSG_WM_POWERBROADCAST(OnPowerBroadcast)
         MSG_WM_DPICHANGED(OnDpiChanged)
         MSG_WM_DISPLAYCHANGE(OnDisplayChange)
         MESSAGE_HANDLER_EX(UWM_DAEMON_COMMAND, OnDaemonCommand)
         MESSAGE_HANDLER_EX(UWM_TRAYICON, OnTrayIcon)
-        MESSAGE_HANDLER_EX(UWM_UPDATE_CHECKED, OnUpdateChecked)
         MESSAGE_HANDLER_EX(m_taskbarCreatedMsg, OnTaskbarCreated)
     END_MSG_MAP()
 
@@ -72,12 +62,10 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
     void OnDestroy();
     void OnHotKey(int nHotKeyID, UINT uModifiers, UINT uVirtKey);
     void OnTimer(UINT_PTR nIDEvent);
-    BOOL OnPowerBroadcast(DWORD dwPowerEvent, DWORD_PTR dwData);
     void OnDpiChanged(UINT nDpiX, UINT nDpiY, PRECT pRect);
     void OnDisplayChange(UINT uBitsPerPixel, CSize sizeScreen);
     LRESULT OnDaemonCommand(UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT OnTrayIcon(UINT uMsg, WPARAM wParam, LPARAM lParam);
-    LRESULT OnUpdateChecked(UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT OnTaskbarCreated(UINT uMsg, WPARAM wParam, LPARAM lParam);
 
     UINT_PTR SetTimer(Timer nIDEvent,
@@ -87,15 +75,10 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
     void InitForPortableVersion();
     void InitForNonPortableVersion();
     bool LoadSettings();
-    void ReloadUpdateStatus();
     void Exit();
     void StopService(HWND hWnd = nullptr);
     void RunUI(HWND hWnd = nullptr, bool legacyUI = false);
     void CloseUI();
-    UINT GetNextUpdateDelay(ULONGLONG lastUpdateCheck);
-    void SetLastUpdateTime();
-    void ResetLastUpdateTime();
-    void OpenUpdatePage();
     void ShowLoadedModsDialog();
     void ShowToolkitDialog(bool triggeredBySystemInstability = false);
     void SwitchToSafeMode();
@@ -107,23 +90,11 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
     wil::unique_mutex_nothrow m_serviceMutex;
     // Created partway through OnCreate, and messages already reach the window
     // before that, in particular while OnCreate's initialization error message
-    // box pumps them, so handlers check before use. The notifier keeps a
-    // reference to the tray icon, so it's declared after it.
+    // box pumps them, so handlers check before use.
     std::optional<AppTrayIcon> m_trayIcon;
-    std::optional<UpdateNotifier> m_updateNotifier;
     ServiceCommon::ServiceInfo m_serviceInfo{};
     std::optional<EngineControl> m_engineControl;
-    std::unique_ptr<UpdateChecker> m_updateChecker;
-    bool m_exitWhenUpdateCheckDone = false;
     bool m_toolkitHotkeyRegistered = false;
-
-    // Watches userprofile.json so the tray update icon/tooltip tracks the
-    // update availability recorded there, whichever process wrote it. The guard
-    // holds a hash of the profile's last processed content, filtering sibling
-    // temp-file churn and signals for content which was already handled.
-    std::optional<UserProfileChangeNotification>
-        m_userProfileChangeNotification;
-    std::optional<ULONGLONG> m_lastProfileContentHash;
 
     // Watches the app settings so that changes reach the daemon whichever
     // process made them, including edits made outside of Windhawk. Signals are
@@ -134,8 +105,6 @@ class CMainWindow : public CWindowImpl<CMainWindow, CWindow, CNullTraits>,
     // Settings.
     LANGID m_languageId = 0;
     bool m_hideTrayIcon = true;
-    bool m_disableUpdateCheck = true;
-    bool m_checkForUpdates = false;  // portable version only
     bool m_dontAutoShowToolkit = true;
     bool m_disableToolkitHotkey = true;
     int m_modTasksDlgDelay = CTaskManagerDlg::kAutonomousModeShowDelayDefault;

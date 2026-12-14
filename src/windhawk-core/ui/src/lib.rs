@@ -96,16 +96,6 @@ pub use shell::ThemeSetting;
 pub use startup::{InPlace, StartupShortcut};
 pub use theme::{NativeThemeControl, NoopThemeControl};
 
-/// The environment variable that adds browser arguments to the main window's
-/// WebView2, for a launch that has to be observed rather than only run.
-///
-/// It exists for the window failures this side cannot see: what the UI is told
-/// about one is a single `HRESULT`, and the browser's own logging
-/// (`--enable-logging --v=1`, which writes into the WebView2 data folder) says
-/// what happened around it. Unset, which is every ordinary launch, the window is
-/// built with [`DEFAULT_WEBVIEW_BROWSER_ARGS`] alone.
-const WEBVIEW_BROWSER_ARGS_VAR: &str = "WINDHAWK_UI_WEBVIEW2_ARGS";
-
 /// The environment variable that leaves the main window on the webview's own
 /// scrollbars, for anyone the overlay does not suit.
 ///
@@ -119,27 +109,7 @@ const NATIVE_SCROLLBARS_VAR: &str = "WINDHAWK_UI_NATIVE_SCROLLBARS";
 /// components this window has no use for, the autoplay policy Tauri's default
 /// asks for, and the switches that keep WebView2 off the network on its own
 /// account.
-///
-/// The first two mirror what wry passes when the builder sets none. Setting
-/// arguments REPLACES wry's rather than adding to them, so they have to be
-/// carried here for the window to keep them - and so does anything
-/// [`WEBVIEW_BROWSER_ARGS_VAR`] contributes ([`webview_browser_args`]). wry
-/// exposes those defaults nowhere, so the copy is by hand and nothing links it to
-/// the original; the version pin in the tests below is what makes a wry upgrade
-/// re-read them instead of leaving this window on a stale mirror.
-///
-/// The networking pair is what stops an embedded browser from behaving like a
-/// browser. Left alone, WebView2 fetches an Edge experiment configuration as it
-/// starts and then runs its component updater for as long as the window is open,
-/// pulling CRLSet, PKI metadata, origin trials and the rest over BITS into the
-/// WebView2 profile - which on a system install sits under `%ProgramData%`. This
-/// window renders local app UI plus a few known origins and needs none of it.
-/// `--disable-background-networking` turns off the browser-initiated background
-/// services as a class, and `--disable-component-update` names the component
-/// updater outright rather than leaving it to that class. Requests the page makes
-/// (the mod catalog, changelogs, readme images) are a different mechanism and are
-/// unaffected. The cost is that the revocation and PKI component data no longer
-/// refresh.
+/// Local assets only. Prevent ambient WebView2 traffic as well as app requests.
 const DEFAULT_WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --autoplay-policy=no-user-gesture-required \
      --disable-background-networking --disable-component-update";
@@ -251,16 +221,6 @@ pub fn run() {
                 let _ = app.emit(deeplink::EVENT, &link);
             }
         }))
-        // The external-link shim: the navigation and new-window handlers route
-        // external links through this plugin. Its JS click handler is off: it
-        // would intercept `target="_blank"` clicks and invoke `open_url` from
-        // the webview, past `on_new_window` and the capability (which grants
-        // the plugin to Rust only, keeping `is_external` the single gate).
-        .plugin(
-            tauri_plugin_opener::Builder::default()
-                .open_js_links_on_click(false)
-                .build(),
-        )
         .setup(move |app| {
             // The elevation ladder starts FIRST, before the core is even loaded.
             // Nothing about the decision needs a session - it is one flag in
@@ -492,12 +452,7 @@ pub fn run() {
                 Some(position) => builder.position(position.x, position.y),
                 None => builder.center(),
             };
-            // The window's browser command line: the arguments every launch is
-            // built with, plus whatever an observed launch adds
-            // (WEBVIEW_BROWSER_ARGS_VAR), which is normally nothing.
-            let extra_browser_args = std::env::var(WEBVIEW_BROWSER_ARGS_VAR).ok();
-            let builder = builder
-                .additional_browser_args(&webview_browser_args(extra_browser_args.as_deref()));
+            let builder = builder.additional_browser_args(DEFAULT_WEBVIEW_BROWSER_ARGS);
 
             // Before the page can ask for the extensions.
             extension::start(app.handle());
@@ -869,23 +824,6 @@ fn data_dir_failure_detail(ui_data_dir: &std::path::Path, error: &str) -> String
     )
 }
 
-/// What to set the main window's `additional_browser_args` to.
-///
-/// `extra` is what [`WEBVIEW_BROWSER_ARGS_VAR`] holds, appended to
-/// [`DEFAULT_WEBVIEW_BROWSER_ARGS`] so that asking for one switch does not
-/// silently drop the arguments the window is normally built with. A variable set
-/// to nothing reads as unset: an empty command line is not what an empty value
-/// asks for.
-///
-/// The value goes through verbatim, and it is the browser's command line, so a
-/// launch made with it is a launch configured by whoever set the variable.
-fn webview_browser_args(extra: Option<&str>) -> String {
-    match extra.map(str::trim).filter(|extra| !extra.is_empty()) {
-        Some(extra) => format!("{DEFAULT_WEBVIEW_BROWSER_ARGS} {extra}"),
-        None => DEFAULT_WEBVIEW_BROWSER_ARGS.to_owned(),
-    }
-}
-
 /// Whether the main window is left on the webview's own scrollbars, from what
 /// [`NATIVE_SCROLLBARS_VAR`] holds. Any non-empty value asks for them; a variable
 /// set to nothing (or to whitespace) reads as unset, the same as never setting it.
@@ -917,26 +855,6 @@ mod tests {
         assert!(!detail.contains("administrator"));
     }
 
-    // The ordinary launch: nothing to add, so the window is built with the
-    // defaults alone. This is every launch that is not being observed, which is
-    // what makes it the case the networking switches have to reach.
-    #[test]
-    fn an_unset_variable_gives_the_defaults() {
-        assert_eq!(webview_browser_args(None), DEFAULT_WEBVIEW_BROWSER_ARGS);
-    }
-
-    // A variable set to nothing (or to spaces) is the same as unset: it must not
-    // hand the builder an empty command line, which would take the defaults off
-    // the window and replace them with none.
-    #[test]
-    fn an_empty_value_reads_as_unset() {
-        assert_eq!(webview_browser_args(Some("")), DEFAULT_WEBVIEW_BROWSER_ARGS);
-        assert_eq!(
-            webview_browser_args(Some("   ")),
-            DEFAULT_WEBVIEW_BROWSER_ARGS
-        );
-    }
-
     // The scrollbar escape hatch is a flag, not a value: whatever someone reaches
     // for to turn it on reads as on, and an empty value reads as unset so that
     // clearing the variable puts the window back on the overlay scrollbar.
@@ -950,35 +868,10 @@ mod tests {
         assert!(!wants_native_scrollbars(Some("   ")));
     }
 
-    // What is asked for is added to the defaults rather than put in their place:
-    // setting the variable is a request for one more switch, not a request to
-    // build the window differently in every other respect.
     #[test]
-    fn a_value_is_added_to_the_defaults() {
-        let args = webview_browser_args(Some("--enable-logging --v=1"));
-
-        assert!(args.starts_with(DEFAULT_WEBVIEW_BROWSER_ARGS));
-        assert!(args.ends_with("--enable-logging --v=1"));
-        assert!(args.contains("msSmartScreenProtection"));
-        assert!(args.contains("--autoplay-policy=no-user-gesture-required"));
-        // The defaults and what follows them stay separate switches.
-        assert!(args.contains(&format!("{DEFAULT_WEBVIEW_BROWSER_ARGS} --enable-logging")));
-    }
-
-    // WebView2's background networking is off for every launch, observed or not:
-    // the switches belong to the defaults, so an observed launch that adds
-    // arguments of its own carries them too. Losing them silently would put the
-    // experiment fetch and the component updater back on the window, writing into
-    // a data folder that on a system install sits under %ProgramData%.
-    #[test]
-    fn the_defaults_keep_webview2_off_the_network() {
-        for args in [
-            webview_browser_args(None),
-            webview_browser_args(Some("--enable-logging --v=1")),
-        ] {
-            assert!(args.contains("--disable-background-networking"));
-            assert!(args.contains("--disable-component-update"));
-        }
+    fn offline_browser_defaults() {
+        assert!(DEFAULT_WEBVIEW_BROWSER_ARGS.contains("--disable-background-networking"));
+        assert!(DEFAULT_WEBVIEW_BROWSER_ARGS.contains("--disable-component-update"));
     }
 
     /// The wry release whose defaults the mirrored half of

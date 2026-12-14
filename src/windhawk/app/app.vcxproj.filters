@@ -30,9 +30,6 @@
     <ClCompile Include="session_metadata_reader.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="user_profile_watcher.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="storage_manager.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -52,15 +49,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ui_control.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="update_checker.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="update_notifier.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="userprofile.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\shared\logger_base.cpp">
@@ -110,9 +98,6 @@
     <ClInclude Include="session_metadata_reader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="user_profile_watcher.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="storage_manager.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -126,15 +111,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ui_control.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="update_checker.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="update_notifier.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="userprofile.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\shared\logger_base.h">
@@ -165,9 +141,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="service.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="winhttpsimple.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="task_manager_dlg.h">

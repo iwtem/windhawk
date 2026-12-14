@@ -16,7 +16,6 @@ use windhawk_core_protocol::{
 };
 
 use super::cleanup::{delete_mod_data, delete_mod_files, delete_old_mod_files, move_mod_data};
-use super::download::download_precompiled_mod;
 use super::migrate::{engine_items_to_map, migrate_mod_settings, read_previous_engine_settings};
 use crate::callbacks::LogLevel;
 use crate::dispatch::{check_mod_version, check_storage_id, decode_params};
@@ -307,27 +306,23 @@ fn install_mod_body(
             Err(e) => return Err(CoreError::internal(e.to_string())),
         };
 
-    let version = params.metadata.version.clone().unwrap_or_default();
-    let architecture = params.metadata.architecture.clone().unwrap_or_default();
-
-    // Slow phase (no command lock): compile locally or download the precompiled
-    // DLLs into the operation-private pending set.
+    // Do not substitute a downloaded DLL or compile a request that did not
+    // explicitly authorize local compilation.
+    if !params.compile_locally {
+        return Err(CoreError::invalid_request("Offline mode requires local compilation"));
+    }
     let CompileOutput {
         target_dll_name,
         pending,
         warnings,
-    } = if params.compile_locally {
-        compiler::compile_mod(
-            session,
-            &params.storage_id,
-            &params.metadata,
-            &params.source,
-            params.pch_folder.as_deref(),
-            ctx,
-        )?
-    } else {
-        download_precompiled_mod(session, &params.storage_id, &version, &architecture, ctx)?
-    };
+    } = compiler::compile_mod(
+        session,
+        &params.storage_id,
+        &params.metadata,
+        &params.source,
+        params.pch_folder.as_deref(),
+        ctx,
+    )?;
 
     // A cancel observed before the commit ends the operation; unlink the
     // freshly produced DLLs nothing points at yet.

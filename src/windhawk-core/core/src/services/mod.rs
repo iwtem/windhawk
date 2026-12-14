@@ -2,8 +2,8 @@
 //! It provides storage resolution + `getCoreInfo`, the app-settings commands,
 //! and the mod config/settings commands; the mod-source file I/O and
 //! `listInstalledMods` (in `mods`) and the user-profile commands (`profile`);
-//! the repository client (`repo`) and the update download (`update`) over the
-//! `Http` port; the compiler (`compiler`), the install/compile orchestration
+//! offline compatibility handlers for repository and update requests;
+//! the compiler (`compiler`), the install/compile orchestration
 //! (`install`, serving `compileInstalledMod` and `installMod`), the tray
 //! (`tray`), the installed font families (`fonts`) over the `Fonts` port, the
 //! one-chord keyboard capture (`hotkey`) over the `HotkeyCapture` port, the
@@ -19,7 +19,6 @@ pub mod fonts;
 pub mod hotkey;
 pub mod install;
 pub mod mods;
-pub mod net;
 pub mod nuke;
 pub mod profile;
 pub mod repo;
@@ -34,5 +33,4 @@ pub mod wire;
 
 pub use hotkey::HotkeyCaptureSlot;
 pub use profile::ProfileState;
-pub use repo::CatalogCache;
 pub use storage::Storage;
